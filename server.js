@@ -13,6 +13,7 @@ const provision = require('./lib/provision')
 const P = require('./lib/pages-platform')
 const T = require('./lib/pages-tenant')
 const PT = require('./lib/pages-trading')
+const PR = require('./lib/pages-reports')
 const { esc } = require('./lib/ui')
 
 const PORT = Number(process.env.PORT || 8080)
@@ -343,12 +344,13 @@ const server = http.createServer(async (req, res) => {
           if (ent.special === 'customers' || ent.special === 'suppliers') {
             return send(res, 200, PT.partnerPage(ctx, entKey, q, flashOf(url)), {}, req, session)
           }
-          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url)), {}, req, session)
+          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url), url.searchParams.get('from') || '', url.searchParams.get('to') || '', url.searchParams.get('status') || ''), {}, req, session)
         }
         if (parts[4] === 'new' && req.method === 'GET') {
           return send(res, 200, T.entityForm(ctx, entKey, {}), {}, req, session)
         }
         if (parts[4] === 'save' && req.method === 'POST') {
+          if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
           const body = await readBody(req)
           const coll = tenant.collections[entKey] || (tenant.collections[entKey] = [])
           let rec = body.id ? coll.find((r) => r.id === body.id) : null
@@ -402,7 +404,21 @@ const server = http.createServer(async (req, res) => {
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
+        if (parts[4] && parts[5] === 'approve' && req.method === 'POST') {
+          if (!['admin', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
+          if (rec) {
+            rec.status = 'posted'
+            rec.approved_by = (ctx.user && ctx.user.name) || ''
+            rec.approved_at = new Date().toISOString()
+            recomputeDocs(tenant)
+            rebuildJournal(tenant)
+            provision.save(tenant)
+          }
+          return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'approved')), session, req)
+        }
         if (parts[4] && parts[5] === 'delete' && req.method === 'POST') {
+          if (!['admin', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const gone = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           tenant.collections[entKey] = (tenant.collections[entKey] || []).filter((r) => r.id !== parts[4])
           if (entKey === 'transfers' && gone) {
@@ -417,6 +433,23 @@ const server = http.createServer(async (req, res) => {
           const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           if (!rec) return redirect(res, '/t/' + slug + '/e/' + entKey, session, req)
           return send(res, 200, T.entityForm(ctx, entKey, rec), {}, req, session)
+        }
+      }
+      // reports
+      if (parts[2] === 'reports') {
+        const type = url.searchParams.get('type') || 'sales_detail'
+        const from = url.searchParams.get('from') || ''
+        const to = url.searchParams.get('to') || ''
+        if (parts.length === 3) return send(res, 200, PR.reportsHome(ctx, flashOf(url)), {}, req, session)
+        if (parts[3] === 'view') return send(res, 200, PR.reportPage(ctx, type, from, to), {}, req, session)
+        if (parts[3] === 'print') return send(res, 200, PR.reportPrint(ctx, type, from, to), {}, req, session)
+        if (parts[3] === 'export.xlsx') {
+          const { rows, title } = PR.reportRowsForExcel(ctx, type, from, to)
+          const buf = XLSX.build(rows, { sheet: title })
+          return send(res, 200, buf, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': "attachment; filename=\"" + type + "-" + (from || 'all') + ".xlsx\"; filename*=UTF-8''" + encodeURIComponent(title + '.xlsx'),
+          }, req, session)
         }
       }
       // statements of account
