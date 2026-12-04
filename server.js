@@ -355,17 +355,56 @@ const server = http.createServer(async (req, res) => {
           const body = await readBody(req)
           const digits = (v) => String(v || '').replace(/\D/g, '')
           const mobile = digits(body.mobile)
-          const code = String(body.code || '').trim()
           const p = (tenant.collections.patients || []).find(
-            (x) =>
-              x.portal_on !== 'no' &&
-              digits(x.phone) &&
-              digits(x.phone) === mobile &&
-              String(x.portal_code || '') === code
+            (x) => x.portal_on !== 'no' && digits(x.phone) && digits(x.phone) === mobile
           )
           if (!p) {
-            return send(res, 401, PO.loginPage(ctx, mAr('رقم الجوال أو الكود غير صحيح', 'Wrong mobile number or access code')), {}, req, session)
+            return send(res, 401, PO.loginPage(ctx, mAr('رقم الجوال أو كلمة المرور غير صحيحة', 'Wrong mobile number or password')), {}, req, session)
           }
+          if (!p.portal_hash) {
+            return send(
+              res,
+              401,
+              PO.loginPage(
+                ctx,
+                mAr(
+                  'هذا الحساب لم يُفعّل بعد. اضغط "فعّل حسابك بكود الاستقبال" وأدخل الكود من العيادة.',
+                  'This account is not activated yet. Use "activate your account with the reception code".'
+                )
+              ),
+              {},
+              req,
+              session
+            )
+          }
+          if (!verifyPassword(String(body.password || ''), p.portal_hash)) {
+            return send(res, 401, PO.loginPage(ctx, mAr('رقم الجوال أو كلمة المرور غير صحيحة', 'Wrong mobile number or password')), {}, req, session)
+          }
+          session.kind = 'portal'
+          session.slug = slug
+          session.patientId = p.id
+          return redirect(res, '/t/' + slug + '/portal', session, req)
+        }
+        if (sub === 'activate' && req.method === 'GET') {
+          return send(res, 200, PO.activatePage(ctx, null, { mobile: url.searchParams.get('mobile') || '' }), {}, req, session)
+        }
+        if (sub === 'activate' && req.method === 'POST') {
+          const body = await readBody(req)
+          const digits = (v) => String(v || '').replace(/\D/g, '')
+          const mobile = digits(body.mobile)
+          const code = String(body.code || '').trim()
+          const pw = String(body.password || '')
+          const pw2 = String(body.password2 || '')
+          const p = (tenant.collections.patients || []).find(
+            (x) => x.portal_on !== 'no' && digits(x.phone) && digits(x.phone) === mobile && String(x.portal_code || '') === code
+          )
+          const fail = (msg) => send(res, 401, PO.activatePage(ctx, msg, { mobile: body.mobile || '' }), {}, req, session)
+          if (!p) return fail(mAr('رقم الجوال أو كود التفعيل غير صحيح', 'Wrong mobile number or activation code'))
+          if (pw.length < 6) return fail(mAr('كلمة المرور 6 أحرف على الأقل', 'The password needs at least 6 characters'))
+          if (pw !== pw2) return fail(mAr('كلمتا المرور غير متطابقتين', 'The two passwords do not match'))
+          p.portal_hash = hashPassword(pw)
+          p.portal_activated_at = new Date().toISOString()
+          provision.save(tenant)
           session.kind = 'portal'
           session.slug = slug
           session.patientId = p.id
@@ -625,6 +664,17 @@ const server = http.createServer(async (req, res) => {
         const PO = require('./lib/portal')
         if (!PO.ACTIVITIES.includes(tenant.activity)) return send(res, 404, 'not found', {}, req, session)
         const days = Number(url.searchParams.get('days')) || 14
+        if (parts[3] === 'reset' && parts[4] && req.method === 'POST') {
+          if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const p = (tenant.collections.patients || []).find((x) => x.id === parts[4])
+          if (p) {
+            delete p.portal_hash
+            p.portal_code = PO.newCode()
+            p.portal_reset_at = new Date().toISOString()
+            provision.save(tenant)
+          }
+          return redirect(res, '/t/' + slug + '/reminders?flash=ok|' + encodeURIComponent(lang === 'en' ? 'Password reset, hand over the new code' : 'تم إعادة التعيين، سلّم الكود الجديد'), session, req)
+        }
         if (parts[3] === 'export.xlsx') {
           const { rows, title } = PO.remindersExcel(tenant, days, lang)
           const buf = XLSX.build(rows, { sheet: title })
@@ -716,7 +766,7 @@ const server = http.createServer(async (req, res) => {
           }
           const st = TRD.settings(tenant)
           if (body.country) st.country = String(body.country).slice(0, 2).toUpperCase()
-          st.taxRate = body.taxRate === undefined || String(body.taxRate) === '' ? 0 : Number(body.taxRate)
+          if (body.taxRate !== undefined) st.taxRate = String(body.taxRate) === '' ? 0 : Number(body.taxRate)
           st.profile = 'manual'
           if (body.weekendDays !== undefined) {
             st.weekendDays = String(body.weekendDays)
@@ -726,22 +776,35 @@ const server = http.createServer(async (req, res) => {
               .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
           }
           if (body.absenceBasis === 'working' || body.absenceBasis === 'calendar') st.absenceBasis = body.absenceBasis
-          const codes = [].concat(body.cur_code || [])
-          const rates = [].concat(body.cur_rate || [])
-          const baseIdx = Number([].concat(body.cur_base || [0])[0] || 0)
-          const currencies = []
-          codes.forEach((code, i) => {
-            const c = String(code || '').trim().toUpperCase()
-            if (!c) return
-            if (currencies.some((x) => x.code === c)) return
-            currencies.push({ code: c, rate: Number(rates[i] || 1) || 1, base: false })
-          })
-          if (!currencies.length) currencies.push({ code: tenant.currency || 'SAR', rate: 1, base: true })
-          const bi = Math.min(baseIdx, currencies.length - 1)
-          currencies.forEach((c, i) => (c.base = i === bi))
-          currencies[bi].rate = 1
-          st.currencies = currencies
-          tenant.currency = currencies[bi].code
+          if (body.cur_code !== undefined) {
+            const codes = [].concat(body.cur_code || [])
+            const rates = [].concat(body.cur_rate || [])
+            const baseIdx = Number([].concat(body.cur_base || [0])[0] || 0)
+            const currencies = []
+            codes.forEach((code, i) => {
+              const c = String(code || '').trim().toUpperCase()
+              if (!c) return
+              if (currencies.some((x) => x.code === c)) return
+              currencies.push({ code: c, rate: Number(rates[i] || 1) || 1, base: false })
+            })
+            if (!currencies.length) currencies.push({ code: tenant.currency || 'SAR', rate: 1, base: true })
+            const bi = Math.min(baseIdx, currencies.length - 1)
+            currencies.forEach((c, i) => (c.base = i === bi))
+            currencies[bi].rate = 1
+            st.currencies = currencies
+            tenant.currency = currencies[bi].code
+          } else if (body.currency) {
+            // simple settings page: switch the base currency, keep the other currencies
+            const code = String(body.currency).trim().toUpperCase()
+            const list = st.currencies || []
+            if (!list.some((c) => c.code === code)) list.push({ code, rate: 1, base: false })
+            list.forEach((c) => {
+              c.base = c.code === code
+              if (c.base) c.rate = 1
+            })
+            st.currencies = list
+            tenant.currency = code
+          }
           const logo = body.logo
           if (logo && logo.data && logo.data.length) {
             const ok = /^image\/(png|jpeg|jpg|svg\+xml|webp)$/i.test(logo.mime || '')
@@ -751,6 +814,18 @@ const server = http.createServer(async (req, res) => {
           }
           if (body.remove_logo === '1') st.logo = null
           if (body.approverEmail !== undefined) st.approverEmail = String(body.approverEmail || '').trim()
+          if (require('./lib/portal').ACTIVITIES.includes(tenant.activity) && body.clinic_open !== undefined) {
+            const timeOk = (v, def) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || '')) ? String(v) : def)
+            const closed = [].concat(body.closed_day === undefined ? [] : body.closed_day)
+              .map((x) => Number(x))
+              .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+            st.clinic = {
+              open: timeOk(body.clinic_open, '09:00'),
+              close: timeOk(body.clinic_close, '17:00'),
+              slot: Math.min(240, Math.max(5, Math.round(Number(body.clinic_slot) || 30))),
+              closedDays: closed,
+            }
+          }
           const prov = require('./lib/countries').getEInvoice(st.country)
           const evFields = {}
           for (const [key] of prov.fields) {
