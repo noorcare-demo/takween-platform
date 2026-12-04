@@ -6,7 +6,7 @@ const crypto = require('crypto')
 const { tt, money } = require('./lib/i18n')
 const { getIndustry, moduleOfEntity } = require('./lib/industries')
 const { docTotals, rebuildJournal, today } = require('./lib/accounting')
-const { verifyPassword, hashPassword, uid } = require('./lib/store')
+const { verifyPassword, hashPassword, uid, loadPlatform } = require('./lib/store')
 const provision = require('./lib/provision')
 const P = require('./lib/pages-platform')
 const T = require('./lib/pages-tenant')
@@ -16,7 +16,7 @@ const PORT = Number(process.env.PORT || 8080)
 const HOST = '0.0.0.0'
 const PUBLIC_DIR = path.join(__dirname, 'public')
 
-const platform = provision.ensurePlatform()
+provision.ensurePlatform()
 
 // ─────────────────────────────────────────────────────────────── sessions
 const sessions = new Map()
@@ -98,7 +98,7 @@ function ctxFor(session, extra) {
     {
       lang,
       t: (k, v) => tt(lang, k, v),
-      platform,
+      platform: loadPlatform(),
       session,
     },
     extra || {}
@@ -146,7 +146,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/admin/login' && req.method === 'POST') {
       const body = await readBody(req)
-      const staff = (platform.staff || []).find((s) => s.email.toLowerCase() === String(body.email || '').toLowerCase())
+      const staff = (loadPlatform().staff || []).find((s) => s.email.toLowerCase() === String(body.email || '').toLowerCase())
       if (!staff || !verifyPassword(body.password || '', staff.passwordHash)) {
         return send(res, 401, P.platformLogin(ctxFor(session), tt(session.lang, 'invalidLogin')), {}, req, session)
       }
@@ -162,7 +162,7 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname.startsWith('/admin')) {
       if (session.kind !== 'platform') return redirect(res, '/admin/login', session, req)
-      const staff = (platform.staff || []).find((s) => s.id === session.staffId) || { name: 'Admin' }
+      const staff = (loadPlatform().staff || []).find((s) => s.id === session.staffId) || { name: 'Admin' }
       const ctx = ctxFor(session, { staff })
 
       if (pathname === '/admin' && req.method === 'GET') {
