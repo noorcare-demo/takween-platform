@@ -235,6 +235,36 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/admin' && req.method === 'GET') {
         return send(res, 200, P.adminDashboard(ctx), {}, req, session)
       }
+      if (pathname === '/admin/credentials' && req.method === 'GET') {
+        const pl = loadPlatform()
+        const { loadTenant } = require('./lib/store')
+        const rows = pl.tenants
+          .map((row) => {
+            const t = loadTenant(row.slug)
+            if (!t) return ''
+            const pw = t.demoPassword ? `<code>${esc(t.demoPassword)}</code>` : '<span class="muted">—</span>'
+            return `<tr><td><b>${esc(t.name)}</b><div class="muted mono">/t/${esc(t.slug)}</div></td>
+              <td>${esc(t.activity)}</td><td class="mono">${esc(t.adminEmail || '')}</td><td>${pw}</td>
+              <td>${esc(t.demo ? 'تجريبي' : 'عميل')}</td></tr>`
+          })
+          .join('')
+        return send(
+          res,
+          200,
+          `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>بيانات الدخول</title>
+          <style>body{font-family:Segoe UI,Tahoma,sans-serif;margin:32px;color:#111827}
+          table{border-collapse:collapse;width:100%}th,td{padding:10px;border-bottom:1px solid #e5e7eb;text-align:right;font-size:14px}
+          th{background:#f1f5f9}code{background:#eef2ff;padding:2px 6px;border-radius:6px}
+          .muted{color:#6b7280;font-size:12px}.mono{font-family:ui-monospace,Menlo,monospace}</style></head><body>
+          <h1 style="font-size:20px">بيانات دخول النسخ</h1>
+          <p class="muted">هذه الصفحة لفريق المنصة فقط. كلمات المرور المولّدة تخص النسخ التجريبية وتتغير مع كل إعادة تشغيل للنسخة المجانية.</p>
+          <table><thead><tr><th>النسخة</th><th>النشاط</th><th>البريد</th><th>كلمة المرور</th><th>النوع</th></tr></thead><tbody>${rows}</tbody></table>
+          <p><a href="/admin">رجوع للوحة</a></p></body></html>`,
+          {},
+          req,
+          session
+        )
+      }
       if (pathname === '/admin/tenants' && req.method === 'GET') {
         return send(res, 200, P.tenantsPage(ctx, flashOf(url)), {}, req, session)
       }
@@ -488,6 +518,9 @@ const server = http.createServer(async (req, res) => {
         const html = PT.statementPage(ctx, kind, pid, from, to, flashOf(url))
         if (!html) return send(res, 404, 'not found', {}, req, session)
         return send(res, 200, html, {}, req, session)
+      }
+      if (parts[2] === 'wallet' && req.method === 'GET') {
+        return send(res, 200, PT.walletPage(ctx, flashOf(url)), {}, req, session)
       }
       // product card with movement history
       if (parts[2] === 'product' && parts[3] && req.method === 'GET') {
