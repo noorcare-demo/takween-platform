@@ -208,3 +208,12 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 .sep{height:1px;background:var(--line);margin:14px 0}
 .login-hint{background:var(--brand-soft);border:1px solid #c7d2fe;border-radius:10px;padding:10px 12px;
   font-size:12.6px;color:#3730a3;margin-top:14px}
+
+/* v2 — document totals box */
+.totals-box{display:flex;flex-direction:column;gap:6px;max-width:340px;margin-inline-start:auto;font-size:13px}
+.totals-box>div{display:flex;justify-content:space-between;gap:16px;color:#475569}
+.totals-box b{font-variant-numeric:tabular-nums;color:#0f172a}
+.totals-final{border-top:1px solid #e2e8f0;padding-top:8px;font-size:15px}
+.totals-final b{color:#0e7490}
+.brand-logo{height:40px}
+@media print{.no-print{display:none!important}body{background:#fff}}

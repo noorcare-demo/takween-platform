@@ -5,11 +5,14 @@ const path = require('path')
 const crypto = require('crypto')
 const { tt, money } = require('./lib/i18n')
 const { getIndustry, moduleOfEntity } = require('./lib/industries')
-const { docTotals, rebuildJournal, today } = require('./lib/accounting')
+const { computeDoc, recomputeDocs, rebuildJournal, today } = require('./lib/accounting')
+const XLSX = require('./lib/xlsx')
+const TRD = require('./lib/trading')
 const { verifyPassword, hashPassword, uid, loadPlatform } = require('./lib/store')
 const provision = require('./lib/provision')
 const P = require('./lib/pages-platform')
 const T = require('./lib/pages-tenant')
+const PT = require('./lib/pages-trading')
 const { esc } = require('./lib/ui')
 
 const PORT = Number(process.env.PORT || 8080)
@@ -90,6 +93,59 @@ function readBody(req) {
       resolve(out)
     })
   })
+}
+
+function readRaw(req) {
+  return new Promise((resolve) => {
+    const chunks = []
+    let size = 0
+    req.on('data', (c) => {
+      size += c.length
+      if (size <= 4 * 1024 * 1024) chunks.push(c)
+    })
+    req.on('end', () => resolve(Buffer.concat(chunks)))
+  })
+}
+
+function parseMultipart(buf, boundary) {
+  const out = {}
+  const b = Buffer.from('--' + boundary)
+  let idx = buf.indexOf(b)
+  while (idx >= 0) {
+    const start = idx + b.length
+    const next = buf.indexOf(b, start)
+    const end = next < 0 ? buf.length : next
+    const part = buf.slice(start, end)
+    const sep = part.indexOf('\r\n\r\n')
+    if (sep > 0) {
+      const head = part.slice(0, sep).toString('utf8')
+      let body = part.slice(sep + 4)
+      if (body.slice(-2).toString() === '\r\n') body = body.slice(0, body.length - 2)
+      const nm = /name="([^"]+)"/.exec(head)
+      const fn = /filename="([^"]*)"/.exec(head)
+      const ct = /Content-Type:\s*([^\r\n]+)/i.exec(head)
+      if (nm) {
+        if (fn && fn[1]) out[nm[1]] = { filename: fn[1], mime: ct ? ct[1].trim() : 'application/octet-stream', data: body }
+        else {
+          const v = body.toString('utf8')
+          if (out[nm[1]] === undefined) out[nm[1]] = v
+          else out[nm[1]] = [].concat(out[nm[1]], v)
+        }
+      }
+    }
+    idx = next
+  }
+  return out
+}
+
+async function readBodyAny(req) {
+  const ct = String(req.headers['content-type'] || '')
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(ct)
+  if (ct.includes('multipart/form-data') && m) {
+    const buf = await readRaw(req)
+    return parseMultipart(buf, (m[1] || m[2] || '').trim())
+  }
+  return readBody(req)
 }
 
 function ctxFor(session, extra) {
@@ -273,7 +329,11 @@ const server = http.createServer(async (req, res) => {
         if (!ent) return send(res, 404, 'entity not found', {}, req, session)
 
         if (parts.length === 4 && req.method === 'GET') {
-          return send(res, 200, T.entityPage(ctx, entKey, url.searchParams.get('q'), flashOf(url)), {}, req, session)
+          const q = url.searchParams.get('q')
+          if (ent.special === 'customers' || ent.special === 'suppliers') {
+            return send(res, 200, PT.partnerPage(ctx, entKey, q, flashOf(url)), {}, req, session)
+          }
+          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url)), {}, req, session)
         }
         if (parts[4] === 'new' && req.method === 'GET') {
           return send(res, 200, T.entityForm(ctx, entKey, {}), {}, req, session)
@@ -294,29 +354,51 @@ const server = http.createServer(async (req, res) => {
             rec[f.key] = v
           }
           if (ent.doc) {
-            const desc = [].concat(body.line_desc || [])
-            const qty = [].concat(body.line_qty || [])
-            const price = [].concat(body.line_price || [])
-            rec.lines = desc
-              .map((d, i) => ({ desc: d, qty: Number(qty[i] || 0), price: Number(price[i] || 0) }))
-              .filter((l) => l.desc || l.qty || l.price)
-            const tot = docTotals(rec, tenant.currency, ent.noTax)
-            rec.subtotal = tot.subtotal
-            rec.vat = tot.vat
-            rec.total = tot.total
+            const lf = (ent.lines && ent.lines.fields) || []
+            const colsIn = {}
+            for (const f of lf) colsIn[f.key] = [].concat(body['line_' + f.key] === undefined ? [] : body['line_' + f.key])
+            const n = Math.max(0, ...lf.map((f) => colsIn[f.key].length))
+            const lines = []
+            for (let i = 0; i < n; i++) {
+              const line = {}
+              let keep = false
+              for (const f of lf) {
+                let v = colsIn[f.key][i]
+                if (v === undefined) v = ''
+                if (f.type === 'number' || f.type === 'money') {
+                  v = Number(v || 0)
+                  if (v) keep = true
+                } else if (String(v).trim()) keep = true
+                line[f.key] = v
+              }
+              if (keep) lines.push(line)
+            }
+            rec.lines = lines
+            if (!rec.currency) rec.currency = tenant.currency
             if (isNew) {
               tenant.counters[entKey] = (tenant.counters[entKey] || 1000) + 1
               rec.number = (ent.numberPrefix || 'DOC') + '-' + tenant.counters[entKey]
             }
             if (!rec.date) rec.date = today()
             if (!rec.status) rec.status = 'draft'
+            computeDoc(tenant, ent, rec)
+            if (entKey === 'transfers') {
+              tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== rec.number)
+              if (rec.status !== 'draft') TRD.applyTransfer(tenant, rec)
+            }
           }
+          recomputeDocs(tenant)
           rebuildJournal(tenant)
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
         if (parts[4] && parts[5] === 'delete' && req.method === 'POST') {
+          const gone = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           tenant.collections[entKey] = (tenant.collections[entKey] || []).filter((r) => r.id !== parts[4])
+          if (entKey === 'transfers' && gone) {
+            tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== gone.number)
+          }
+          recomputeDocs(tenant)
           rebuildJournal(tenant)
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'deleteDone')), session, req)
@@ -326,6 +408,49 @@ const server = http.createServer(async (req, res) => {
           if (!rec) return redirect(res, '/t/' + slug + '/e/' + entKey, session, req)
           return send(res, 200, T.entityForm(ctx, entKey, rec), {}, req, session)
         }
+      }
+      // statements of account
+      if (parts[2] === 'statement' && parts[3] && parts[4]) {
+        const kind = parts[3] === 'supplier' ? 'supplier' : 'customer'
+        const pid = parts[4]
+        const from = url.searchParams.get('from') || ''
+        const to = url.searchParams.get('to') || ''
+        if (parts[5] === 'print') {
+          const html = PT.statementPrint(ctx, kind, pid, from, to)
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (parts[5] === 'export.xlsx') {
+          const entKey = kind === 'supplier' ? 'suppliers' : 'customers'
+          const partner = (tenant.collections[entKey] || []).find((p) => p.id === pid)
+          if (!partner) return send(res, 404, 'not found', {}, req, session)
+          const cur = TRD.baseCurrency(tenant)
+          const l = TRD.ledger(tenant, kind, pid, from, to)
+          const rows = [
+            [lang === 'en' ? 'Statement of account' : 'كشف حساب', partner.name],
+            [lang === 'en' ? 'Period' : 'الفترة', (from || '') + ' → ' + (to || today())],
+            [],
+            [lang === 'en' ? 'Date' : 'التاريخ', lang === 'en' ? 'Document' : 'المستند', lang === 'en' ? 'Description' : 'البيان', lang === 'en' ? 'Debit' : 'مدين', lang === 'en' ? 'Credit' : 'دائن', lang === 'en' ? 'Balance' : 'الرصيد'],
+          ]
+          if (from) rows.push([from, '', lang === 'en' ? 'Opening balance' : 'رصيد افتتاحي', l.opening > 0 ? l.opening : 0, l.opening < 0 ? -l.opening : 0, l.opening])
+          for (const r of l.rows) rows.push([r.date, r.ref || '', r.desc || '', r.debit || '', r.credit || '', r.balance])
+          rows.push([])
+          rows.push([lang === 'en' ? 'Total' : 'الإجمالي', '', '', l.totalDebit, l.totalCredit, l.closing])
+          const buf = XLSX.build(rows, { sheet: lang === 'en' ? 'Statement' : 'كشف حساب' })
+          return send(res, 200, buf, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': 'attachment; filename="statement-' + pid + '.xlsx"; filename*=UTF-8\'\'' + encodeURIComponent('كشف-' + partner.name + '.xlsx'),
+          }, req, session)
+        }
+        const html = PT.statementPage(ctx, kind, pid, from, to, flashOf(url))
+        if (!html) return send(res, 404, 'not found', {}, req, session)
+        return send(res, 200, html, {}, req, session)
+      }
+      // product card with movement history
+      if (parts[2] === 'product' && parts[3] && req.method === 'GET') {
+        const html = PT.productPage(ctx, parts[3])
+        if (!html) return send(res, 404, 'not found', {}, req, session)
+        return send(res, 200, html, {}, req, session)
       }
       // accounting
       if (parts[2] === 'accounting') {
@@ -337,13 +462,42 @@ const server = http.createServer(async (req, res) => {
       // settings
       if (parts[2] === 'settings') {
         if (req.method === 'POST') {
-          const body = await readBody(req)
+          const body = await readBodyAny(req)
           if (body.name) tenant.name = String(body.name).trim()
-          if (body.currency) tenant.currency = body.currency
           if (body.lang === 'ar' || body.lang === 'en') {
             tenant.lang = body.lang
             session.lang = body.lang
           }
+          const st = TRD.settings(tenant)
+          if (body.country) st.country = String(body.country).slice(0, 2).toUpperCase()
+          if (body.taxRate !== undefined && String(body.taxRate) !== '') st.taxRate = Number(body.taxRate)
+          else st.taxRate = require('./lib/countries').getCountry(st.country).vat
+          const codes = [].concat(body.cur_code || [])
+          const rates = [].concat(body.cur_rate || [])
+          const baseIdx = Number([].concat(body.cur_base || [0])[0] || 0)
+          const currencies = []
+          codes.forEach((code, i) => {
+            const c = String(code || '').trim().toUpperCase()
+            if (!c) return
+            if (currencies.some((x) => x.code === c)) return
+            currencies.push({ code: c, rate: Number(rates[i] || 1) || 1, base: false })
+          })
+          if (!currencies.length) currencies.push({ code: tenant.currency || 'SAR', rate: 1, base: true })
+          const bi = Math.min(baseIdx, currencies.length - 1)
+          currencies.forEach((c, i) => (c.base = i === bi))
+          currencies[bi].rate = 1
+          st.currencies = currencies
+          tenant.currency = currencies[bi].code
+          const logo = body.logo
+          if (logo && logo.data && logo.data.length) {
+            const ok = /^image\/(png|jpeg|jpg|svg\+xml|webp)$/i.test(logo.mime || '')
+            if (ok && logo.data.length <= 700 * 1024) {
+              st.logo = { mime: logo.mime, data: logo.data.toString('base64') }
+            }
+          }
+          if (body.remove_logo === '1') st.logo = null
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
           provision.save(tenant)
           const pl = provision.ensurePlatform()
           const row = pl.tenants.find((x) => x.slug === slug)
@@ -354,6 +508,7 @@ const server = http.createServer(async (req, res) => {
           }
           return redirect(res, '/t/' + slug + '/settings?flash=ok|' + encodeURIComponent(tt(session.lang, 'saveDone')), session, req)
         }
+        if (tenant.activity === 'trading') return send(res, 200, PT.settingsPage(ctx, flashOf(url)), {}, req, session)
         return send(res, 200, T.settingsPage(ctx, flashOf(url)), {}, req, session)
       }
       // users
