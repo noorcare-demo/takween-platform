@@ -1,0 +1,13 @@
+{
+  "name": "takween-platform",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-tenant business management platform with activity-based provisioning",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
