@@ -435,7 +435,10 @@ const server = http.createServer(async (req, res) => {
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
         if (parts[4] && parts[5] === 'approve' && req.method === 'POST') {
-          if (!['admin', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const st = TRD.settings(tenant)
+          const me = ctx.user || {}
+          const allowed = me.role === 'admin' && !st.approverEmail ? true : st.approverEmail ? me.email === st.approverEmail : ['admin', 'accountant'].includes(me.role || 'admin')
+          if (!allowed) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           if (rec) {
             rec.status = 'posted'
@@ -580,6 +583,7 @@ const server = http.createServer(async (req, res) => {
             }
           }
           if (body.remove_logo === '1') st.logo = null
+          if (body.approverEmail !== undefined) st.approverEmail = String(body.approverEmail || '').trim()
           const prov = require('./lib/countries').getEInvoice(st.country)
           const evFields = {}
           for (const [key] of prov.fields) {
