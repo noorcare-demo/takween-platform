@@ -480,8 +480,16 @@ const server = http.createServer(async (req, res) => {
           }
           const st = TRD.settings(tenant)
           if (body.country) st.country = String(body.country).slice(0, 2).toUpperCase()
-          if (body.taxRate !== undefined && String(body.taxRate) !== '') st.taxRate = Number(body.taxRate)
-          else st.taxRate = require('./lib/countries').getCountry(st.country).vat
+          st.taxRate = body.taxRate === undefined || String(body.taxRate) === '' ? 0 : Number(body.taxRate)
+          st.profile = 'manual'
+          if (body.weekendDays !== undefined) {
+            st.weekendDays = String(body.weekendDays)
+              .split(/[,\s]+/)
+              .filter((x) => x !== '')
+              .map((x) => Number(x))
+              .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+          }
+          if (body.absenceBasis === 'working' || body.absenceBasis === 'calendar') st.absenceBasis = body.absenceBasis
           const codes = [].concat(body.cur_code || [])
           const rates = [].concat(body.cur_rate || [])
           const baseIdx = Number([].concat(body.cur_base || [0])[0] || 0)
