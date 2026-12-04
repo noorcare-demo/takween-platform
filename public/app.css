@@ -217,3 +217,5 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 .totals-final b{color:#0e7490}
 .brand-logo{height:40px}
 @media print{.no-print{display:none!important}body{background:#fff}}
+.check-line{display:flex;align-items:center;gap:8px;font-size:14px;color:#334155;padding-top:8px}
+.check-line input{width:auto}

@@ -190,6 +190,16 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/health') {
       return send(res, 200, 'ok', { 'Content-Type': 'text/plain' }, req, session)
     }
+    if (pathname === '/version') {
+      return send(
+        res,
+        200,
+        JSON.stringify({ app: 'takween', commit: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7), features: ['v2-settings', 'statements', 'einvoice-request'] }),
+        { 'Content-Type': 'application/json' },
+        req,
+        session
+      )
+    }
 
     // ── landing
     if (pathname === '/' && req.method === 'GET') {
@@ -496,6 +506,20 @@ const server = http.createServer(async (req, res) => {
             }
           }
           if (body.remove_logo === '1') st.logo = null
+          const prov = require('./lib/countries').getEInvoice(st.country)
+          const evFields = {}
+          for (const [key] of prov.fields) {
+            const v = body['ev_' + key]
+            if (v !== undefined && String(v).trim()) evFields[key] = String(v).trim()
+          }
+          const evOn = body.einvoice_enabled === '1' || body.einvoice_enabled === 'on'
+          st.einvoice = {
+            enabled: evOn,
+            provider: prov.code,
+            fields: evFields,
+            status: evOn ? 'pending' : 'off',
+            note: evOn ? 'provider_integration_not_available' : '',
+          }
           recomputeDocs(tenant)
           rebuildJournal(tenant)
           provision.save(tenant)
