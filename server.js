@@ -343,6 +343,105 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/login', session, req)
       }
 
+      // ── patient portal (mobile + access code)
+      if (parts[2] === 'portal') {
+        const PO = require('./lib/portal')
+        if (!PO.ACTIVITIES.includes(tenant.activity)) return send(res, 404, 'not found', {}, req, session)
+        if (PO.ensureCodes(tenant)) provision.save(tenant)
+        const sub = parts[3] || ''
+        const mAr = (ar, en) => (lang === 'en' ? en : ar)
+        if (sub === 'login' && req.method === 'GET') return send(res, 200, PO.loginPage(ctx), {}, req, session)
+        if (sub === 'login' && req.method === 'POST') {
+          const body = await readBody(req)
+          const digits = (v) => String(v || '').replace(/\D/g, '')
+          const mobile = digits(body.mobile)
+          const code = String(body.code || '').trim()
+          const p = (tenant.collections.patients || []).find(
+            (x) =>
+              x.portal_on !== 'no' &&
+              digits(x.phone) &&
+              digits(x.phone) === mobile &&
+              String(x.portal_code || '') === code
+          )
+          if (!p) {
+            return send(res, 401, PO.loginPage(ctx, mAr('رقم الجوال أو الكود غير صحيح', 'Wrong mobile number or access code')), {}, req, session)
+          }
+          session.kind = 'portal'
+          session.slug = slug
+          session.patientId = p.id
+          return redirect(res, '/t/' + slug + '/portal', session, req)
+        }
+        if (sub === 'logout' && req.method === 'POST') {
+          session.kind = null
+          session.slug = null
+          session.patientId = null
+          return redirect(res, '/t/' + slug + '/portal/login', session, req)
+        }
+        const me =
+          session.kind === 'portal' && session.slug === slug
+            ? (tenant.collections.patients || []).find((x) => x.id === session.patientId)
+            : null
+        if (!me) return redirect(res, '/t/' + slug + '/portal/login', session, req)
+        if (tenant.status !== 'active') return send(res, 403, T.suspendedPage(ctx), {}, req, session)
+        ctx.patient = me
+
+        if (!sub && req.method === 'GET') return send(res, 200, PO.home(ctx), {}, req, session)
+        if (sub === 'appointments' && req.method === 'GET') {
+          return send(res, 200, PO.appointmentsPage(ctx, flashOf(url)), {}, req, session)
+        }
+        if (sub === 'appointments' && parts[4] && parts[5] === 'cancel' && req.method === 'POST') {
+          const a = (tenant.collections.appointments || []).find((x) => x.id === parts[4] && x.patient_id === me.id)
+          if (a && ['booked', 'confirmed', 'waiting'].includes(a.status)) {
+            a.status = 'cancelled'
+            a.cancelled_by = 'patient'
+            a.cancelled_at = new Date().toISOString()
+            provision.save(tenant)
+          }
+          return redirect(res, '/t/' + slug + '/portal/appointments?flash=ok|' + encodeURIComponent(mAr('تم إلغاء الموعد', 'Appointment cancelled')), session, req)
+        }
+        if (sub === 'book' && req.method === 'GET') {
+          const q = {
+            doctor: url.searchParams.get('doctor') || '',
+            date: url.searchParams.get('date') || '',
+            service: url.searchParams.get('service') || '',
+          }
+          return send(res, 200, PO.bookPage(ctx, q, flashOf(url)), {}, req, session)
+        }
+        if (sub === 'book' && req.method === 'POST') {
+          const body = await readBody(req)
+          const date = String(body.date || '')
+          const time = String(body.time || '')
+          const doctorId = String(body.doctor_id || '')
+          const serviceId = String(body.service_id || '')
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(time)) {
+            return redirect(res, '/t/' + slug + '/portal/book?flash=err|' + encodeURIComponent(mAr('اختر تاريخاً ووقتاً صحيحاً', 'Pick a valid date and time')), session, req)
+          }
+          const free = PO.freeSlots(tenant, doctorId, date)
+          if (!free.includes(time)) {
+            return redirect(res, '/t/' + slug + '/portal/book?doctor=' + encodeURIComponent(doctorId) + '&date=' + encodeURIComponent(date) + '&flash=err|' + encodeURIComponent(mAr('هذا الوقت لم يعد متاحاً، اختر وقتاً آخر', 'That time is no longer free, pick another')), session, req)
+          }
+          const appt = {
+            id: uid('rec'),
+            createdAt: new Date().toISOString(),
+            patient_id: me.id,
+            date,
+            time,
+            service_id: serviceId,
+            status: 'booked',
+            notes: mAr('حجز من بوابة المريض', 'Booked from the patient portal'),
+            source: 'portal',
+          }
+          if (PO.hasDoctorField(tenant)) appt.doctor_id = doctorId
+          tenant.collections.appointments = tenant.collections.appointments || []
+          tenant.collections.appointments.unshift(appt)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/portal/appointments?flash=ok|' + encodeURIComponent(mAr('تم حجز الموعد', 'Appointment booked')), session, req)
+        }
+        if (sub === 'visits' && req.method === 'GET') return send(res, 200, PO.visitsPage(ctx), {}, req, session)
+        if (sub === 'invoices' && req.method === 'GET') return send(res, 200, PO.invoicesPage(ctx), {}, req, session)
+        return redirect(res, '/t/' + slug + '/portal', session, req)
+      }
+
       if (session.kind !== 'tenant' || session.slug !== slug) {
         return redirect(res, '/t/' + slug + '/login', session, req)
       }
@@ -467,6 +566,74 @@ const server = http.createServer(async (req, res) => {
           if (!rec) return redirect(res, '/t/' + slug + '/e/' + entKey, session, req)
           return send(res, 200, T.entityForm(ctx, entKey, rec), {}, req, session)
         }
+      }
+      // one-screen payment against a single invoice / bill
+      if (parts[2] === 'pay' && parts[3] && parts[4]) {
+        const entKey = parts[3]
+        const map = PT.PAY_MAP[entKey]
+        if (!map || !industry.entities[map.voucher]) return send(res, 404, 'not found', {}, req, session)
+        const docId = parts[4]
+        const back = '/t/' + slug + '/pay/' + entKey + '/' + docId
+        const mAr = (ar, en) => (lang === 'en' ? en : ar)
+        if (req.method === 'GET') {
+          const html = PT.payPage(ctx, entKey, docId, { flash: flashOf(url) })
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (req.method === 'POST') {
+          if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const body = await readBody(req)
+          const doc = (tenant.collections[entKey] || []).find((d) => d.id === docId)
+          if (!doc) return send(res, 404, 'not found', {}, req, session)
+          const ent = industry.entities[map.voucher]
+          const cur = String(body.currency || doc.currency || tenant.currency)
+          const amount = Math.round(Number(body.amount || 0) * 100) / 100
+          if (!(amount > 0)) {
+            return redirect(res, back + '?flash=err|' + encodeURIComponent(mAr('أدخل مبلغاً أكبر من صفر', 'Enter an amount above zero')), session, req)
+          }
+          const paidBase = require('./lib/accounting').paidAmounts(tenant)[docId] || 0
+          const remaining = Math.round((Number(doc.base_total || 0) - paidBase) * 100) / 100
+          const base = Math.round(amount * TRD.rateOf(tenant, cur) * 100) / 100
+          if (base > remaining + 0.01) {
+            return redirect(res, back + '?flash=err|' + encodeURIComponent(mAr('المبلغ أكبر من المتبقي على الفاتورة', 'Amount is more than the invoice remaining')), session, req)
+          }
+          const rec = {
+            id: uid('rec'),
+            createdAt: new Date().toISOString(),
+            partner_id: doc.partner_id,
+            date: body.date || today(),
+            currency: cur,
+            method: body.method || 'cash',
+            status: 'posted',
+            notes: body.note || '',
+            lines: [{ invoice_id: doc.id, amount }],
+          }
+          tenant.counters[map.voucher] = (tenant.counters[map.voucher] || 1000) + 1
+          rec.number = (ent.numberPrefix || 'RCP') + '-' + tenant.counters[map.voucher]
+          computeDoc(tenant, ent, rec)
+          tenant.collections[map.voucher] = tenant.collections[map.voucher] || []
+          tenant.collections[map.voucher].unshift(rec)
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
+          provision.save(tenant)
+          return redirect(res, back + '?flash=ok|' + encodeURIComponent(mAr('تم تسجيل الدفعة ' + rec.number, 'Payment ' + rec.number + ' recorded')), session, req)
+        }
+      }
+
+      // patient portal staff screen: reminders + access codes
+      if (parts[2] === 'reminders') {
+        const PO = require('./lib/portal')
+        if (!PO.ACTIVITIES.includes(tenant.activity)) return send(res, 404, 'not found', {}, req, session)
+        const days = Number(url.searchParams.get('days')) || 14
+        if (parts[3] === 'export.xlsx') {
+          const { rows, title } = PO.remindersExcel(tenant, days, lang)
+          const buf = XLSX.build(rows, { sheet: title })
+          return send(res, 200, buf, {
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': 'attachment; filename="reminders-' + days + '.xlsx"; filename*=UTF-8\'\'' + encodeURIComponent(title + '.xlsx'),
+          }, req, session)
+        }
+        return send(res, 200, PO.staffPage(ctx, days, flashOf(url)), {}, req, session)
       }
       // reports
       if (parts[2] === 'reports') {

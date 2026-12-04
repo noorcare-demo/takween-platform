@@ -219,3 +219,19 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 @media print{.no-print{display:none!important}body{background:#fff}}
 .check-line{display:flex;align-items:center;gap:8px;font-size:14px;color:#334155;padding-top:8px}
 .check-line input{width:auto}
+
+/* ---------- patient portal ---------- */
+.slot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.slot{width:100%;padding:9px 6px;border:1px solid var(--line);border-radius:10px;background:#fff;font-weight:700;
+  font-variant-numeric:tabular-nums;cursor:pointer;font-family:inherit;font-size:13.4px;color:inherit}
+.slot:hover{border-color:var(--brand);color:var(--brand)}
+.appt-next{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.appt-when{display:flex;flex-direction:column;align-items:center;background:var(--brand-soft);border-radius:12px;padding:10px 14px;min-width:92px}
+.appt-when b{font-size:12.6px;color:#4338ca}
+.appt-when span{font-size:18px;font-weight:800;font-variant-numeric:tabular-nums}
+.appt-what{flex:1;min-width:160px}
+.remind-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #f1f5f9;font-size:13.4px}
+.remind-row:last-child{border-bottom:0}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #f1f5f9;font-size:13.4px}
+.kv:last-child{border-bottom:0}
+.kv span{color:var(--muted)}
