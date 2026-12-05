@@ -588,9 +588,23 @@ const server = http.createServer(async (req, res) => {
               tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== rec.number)
               if (rec.status !== 'draft') TRD.applyTransfer(tenant, rec)
             }
+            if (entKey === 'sales_returns') TRD.applyReturnStock(tenant, rec, 'sales')
+            if (entKey === 'purchase_returns') TRD.applyReturnStock(tenant, rec, 'purchase')
             if (entKey === 'work_orders') {
               require('./lib/factory').applyWorkOrder(tenant, rec)
             }
+          }
+          // a size row carries the product name so pickers read "product · size"
+          if (entKey === 'product_sizes') {
+            const pr = (tenant.collections.products || []).find((x) => x.id === rec.product_id) || {}
+            rec.name = (pr.name || '') + (rec.size ? ' · ' + rec.size : '')
+          }
+          // a new expense/revenue category gets the next free account code
+          if (entKey === 'expense_categories' && !rec.code) {
+            const taken = new Set((tenant.collections.accounts || []).map((a) => String(a.code)))
+            let n = rec.kind === 'revenue' ? 4910 : 5900
+            while (taken.has(String(n))) n += 10
+            rec.code = String(n)
           }
           recomputeDocs(tenant)
           rebuildJournal(tenant)
@@ -600,7 +614,7 @@ const server = http.createServer(async (req, res) => {
         if (parts[4] && parts[5] === 'approve' && req.method === 'POST') {
           const st = TRD.settings(tenant)
           const me = ctx.user || {}
-          const allowed = me.role === 'admin' && !st.approverEmail ? true : st.approverEmail ? me.email === st.approverEmail : ['admin', 'accountant'].includes(me.role || 'admin')
+          const allowed = me.role === 'admin' && !st.approverEmail ? true : st.approverEmail ? me.email === st.approverEmail : ['admin', 'manager', 'accountant'].includes(me.role || 'admin')
           if (!allowed) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           if (rec) {
@@ -614,13 +628,16 @@ const server = http.createServer(async (req, res) => {
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'approved')), session, req)
         }
         if (parts[4] && parts[5] === 'delete' && req.method === 'POST') {
-          if (!['admin', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          if (!['admin', 'manager', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const gone = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           tenant.collections[entKey] = (tenant.collections[entKey] || []).filter((r) => r.id !== parts[4])
           if (gone && gone.number) {
             tenant.collections.wallet_txns = (tenant.collections.wallet_txns || []).filter((w) => w.autoOf !== gone.number)
           }
           if ((entKey === 'transfers' || entKey === 'work_orders') && gone) {
+            tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== gone.number)
+          }
+          if ((entKey === 'sales_returns' || entKey === 'purchase_returns') && gone) {
             tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== gone.number)
           }
           recomputeDocs(tenant)
@@ -769,6 +786,9 @@ const server = http.createServer(async (req, res) => {
       }
       if (parts[2] === 'wallet' && req.method === 'GET') {
         return send(res, 200, PT.walletPage(ctx, flashOf(url)), {}, req, session)
+      }
+      if (parts[2] === 'alerts' && req.method === 'GET') {
+        return send(res, 200, PT.alertsPage(ctx, flashOf(url)), {}, req, session)
       }
       // product card with movement history
       if (parts[2] === 'wo' && parts[3] && parts[4] === 'status' && req.method === 'POST') {
