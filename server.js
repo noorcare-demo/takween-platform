@@ -318,7 +318,7 @@ const server = http.createServer(async (req, res) => {
       if (!tenant) return send(res, 404, '<h1>404</h1>', {}, req, session)
       const industry = getIndustry(tenant.activity)
       tenant.industryRef = industry
-      if (require('./lib/portal').ensureCodes(tenant) | provision.ensureChart(tenant)) provision.save(tenant)
+      if (require('./lib/portal').ensureCodes(tenant) | provision.ensureChart(tenant) | provision.migrateActivity(tenant)) provision.save(tenant)
       const lang = session.lang || tenant.lang || 'ar'
       session.lang = lang
       const ctx = ctxFor(session, { tenant, user: null })
@@ -588,6 +588,9 @@ const server = http.createServer(async (req, res) => {
               tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== rec.number)
               if (rec.status !== 'draft') TRD.applyTransfer(tenant, rec)
             }
+            if (entKey === 'work_orders') {
+              require('./lib/factory').applyWorkOrder(tenant, rec)
+            }
           }
           recomputeDocs(tenant)
           rebuildJournal(tenant)
@@ -617,7 +620,7 @@ const server = http.createServer(async (req, res) => {
           if (gone && gone.number) {
             tenant.collections.wallet_txns = (tenant.collections.wallet_txns || []).filter((w) => w.autoOf !== gone.number)
           }
-          if (entKey === 'transfers' && gone) {
+          if ((entKey === 'transfers' || entKey === 'work_orders') && gone) {
             tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== gone.number)
           }
           recomputeDocs(tenant)
@@ -768,6 +771,26 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, PT.walletPage(ctx, flashOf(url)), {}, req, session)
       }
       // product card with movement history
+      if (parts[2] === 'wo' && parts[3] && parts[4] === 'status' && req.method === 'POST') {
+        if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+        const body = await readBody(req)
+        const wo = (tenant.collections.work_orders || []).find((x) => x.id === parts[3])
+        if (wo) {
+          const next = String(body.status || '')
+          if (['planned', 'progress', 'done', 'cancelled'].includes(next)) wo.status = next
+          const FCT = require('./lib/factory')
+          FCT.applyWorkOrder(tenant, wo)
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
+          provision.save(tenant)
+        }
+        return redirect(res, '/t/' + slug + '/wo/' + parts[3], session, req)
+      }
+      if (parts[2] === 'wo' && parts[3] && req.method === 'GET') {
+        const html = require('./lib/pages-factory').workOrderPage(ctx, parts[3])
+        if (!html) return send(res, 404, 'not found', {}, req, session)
+        return send(res, 200, html, {}, req, session)
+      }
       if (parts[2] === 'product' && parts[3] && req.method === 'GET') {
         const html = PT.productPage(ctx, parts[3])
         if (!html) return send(res, 404, 'not found', {}, req, session)
@@ -877,7 +900,7 @@ const server = http.createServer(async (req, res) => {
           }
           return redirect(res, '/t/' + slug + '/settings?flash=ok|' + encodeURIComponent(tt(session.lang, 'saveDone')), session, req)
         }
-        if (tenant.activity === 'trading') return send(res, 200, PT.settingsPage(ctx, flashOf(url)), {}, req, session)
+        if (['trading', 'manufacturing'].includes(tenant.activity)) return send(res, 200, PT.settingsPage(ctx, flashOf(url)), {}, req, session)
         return send(res, 200, T.settingsPage(ctx, flashOf(url)), {}, req, session)
       }
       // users
