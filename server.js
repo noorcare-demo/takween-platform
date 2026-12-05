@@ -318,6 +318,7 @@ const server = http.createServer(async (req, res) => {
       if (!tenant) return send(res, 404, '<h1>404</h1>', {}, req, session)
       const industry = getIndustry(tenant.activity)
       tenant.industryRef = industry
+      if (require('./lib/portal').ensureCodes(tenant) | provision.ensureChart(tenant)) provision.save(tenant)
       const lang = session.lang || tenant.lang || 'ar'
       session.lang = lang
       const ctx = ctxFor(session, { tenant, user: null })
@@ -562,6 +563,27 @@ const server = http.createServer(async (req, res) => {
             if (!rec.date) rec.date = today()
             if (!rec.status) rec.status = 'draft'
             computeDoc(tenant, ent, rec)
+            // a wallet receipt draws the wallet down: keep the movement history in step
+            // (the movement itself posts nothing; the voucher already posted Dr 2300 / Cr 1200)
+            if (entKey === 'receipt_vouchers') {
+              const vnum = rec.number
+              tenant.collections.wallet_txns = (tenant.collections.wallet_txns || []).filter((w) => w.autoOf !== vnum)
+              const wAmt = (rec.lines || []).reduce((s, l) => s + Number(l.amount || 0), 0)
+              if (rec.method === 'wallet' && wAmt > 0 && rec.status !== 'draft') {
+                tenant.collections.wallet_txns.push({
+                  id: uid('rec'),
+                  createdAt: new Date().toISOString(),
+                  partner_id: rec.partner_id,
+                  date: rec.date || today(),
+                  type: 'out',
+                  amount: wAmt,
+                  currency: rec.currency || tenant.currency,
+                  method: 'cash',
+                  ref: (lang === 'en' ? 'Paid from wallet ' : 'سداد من المحفظة ') + vnum,
+                  autoOf: vnum,
+                })
+              }
+            }
             if (entKey === 'transfers') {
               tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== rec.number)
               if (rec.status !== 'draft') TRD.applyTransfer(tenant, rec)
@@ -592,6 +614,9 @@ const server = http.createServer(async (req, res) => {
           if (!['admin', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const gone = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           tenant.collections[entKey] = (tenant.collections[entKey] || []).filter((r) => r.id !== parts[4])
+          if (gone && gone.number) {
+            tenant.collections.wallet_txns = (tenant.collections.wallet_txns || []).filter((w) => w.autoOf !== gone.number)
+          }
           if (entKey === 'transfers' && gone) {
             tenant.collections.stock_moves = (tenant.collections.stock_moves || []).filter((m) => m.ref !== gone.number)
           }
