@@ -14,6 +14,8 @@ const P = require('./lib/pages-platform')
 const T = require('./lib/pages-tenant')
 const PT = require('./lib/pages-trading')
 const PR = require('./lib/pages-reports')
+const PA = require('./lib/pages-automation')
+const AUT = require('./lib/automation')
 const { esc } = require('./lib/ui')
 
 const PORT = Number(process.env.PORT || 8080)
@@ -524,6 +526,8 @@ const server = http.createServer(async (req, res) => {
           const coll = tenant.collections[entKey] || (tenant.collections[entKey] = [])
           let rec = body.id ? coll.find((r) => r.id === body.id) : null
           const isNew = !rec
+          const prevStage = isNew ? '' : rec.stage
+          const prevStatus = isNew ? '' : rec.status
           if (!rec) {
             rec = { id: uid('rec'), createdAt: new Date().toISOString() }
             coll.unshift(rec)
@@ -608,6 +612,18 @@ const server = http.createServer(async (req, res) => {
           }
           recomputeDocs(tenant)
           rebuildJournal(tenant)
+          try {
+            if (entKey === 'customers') {
+              if (isNew) AUT.onCustomerCreated(tenant, rec)
+              else if (String(prevStage || '') !== String(rec.stage || '')) AUT.onStageChanged(tenant, rec, prevStage, rec.stage, 'manual')
+            }
+            if (entKey === 'sales_invoices') {
+              if (isNew && rec.status !== 'draft') AUT.onInvoiceCreated(tenant, rec)
+              if (prevStatus !== 'paid' && rec.status === 'paid') AUT.onInvoicePaid(tenant, rec)
+            }
+          } catch (e) {
+            console.error('[automation]', e && e.message)
+          }
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
@@ -697,8 +713,14 @@ const server = http.createServer(async (req, res) => {
           computeDoc(tenant, ent, rec)
           tenant.collections[map.voucher] = tenant.collections[map.voucher] || []
           tenant.collections[map.voucher].unshift(rec)
+          const wasPaid = doc.status === 'paid'
           recomputeDocs(tenant)
           rebuildJournal(tenant)
+          try {
+            if (entKey === 'sales_invoices' && !wasPaid && doc.status === 'paid') AUT.onInvoicePaid(tenant, doc)
+          } catch (e) {
+            console.error('[automation]', e && e.message)
+          }
           provision.save(tenant)
           return redirect(res, back + '?flash=ok|' + encodeURIComponent(mAr('تم تسجيل الدفعة ' + rec.number, 'Payment ' + rec.number + ' recorded')), session, req)
         }
@@ -730,6 +752,163 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, PO.staffPage(ctx, days, flashOf(url)), {}, req, session)
       }
+      // sales automation
+      if (parts[2] === 'automations' || parts[2] === 'automation-templates') {
+        if (AUT.ensure(tenant)) provision.save(tenant)
+        const mAr = (ar, en) => (lang === 'en' ? en : ar)
+        const write = ['admin', 'manager', 'accountant', 'sales'].includes((ctx.user && ctx.user.role) || 'admin')
+        const back = (loc, type, msg) => redirect(res, loc + '?flash=' + type + '|' + encodeURIComponent(msg), session, req)
+        const needWrite = () => send(res, 403, '<h1>403</h1>', {}, req, session)
+
+        if (parts[2] === 'automation-templates') {
+          if (parts.length === 3 && req.method === 'GET') {
+            return send(res, 200, PA.templatesPage(ctx, url.searchParams.get('edit') || '', flashOf(url)), {}, req, session)
+          }
+          if (parts[3] === 'save' && req.method === 'POST') {
+            if (!write) return needWrite()
+            const body = await readBody(req)
+            const list = tenant.collections.automation_templates
+            const name = String(body.name || '').trim()
+            const text = String(body.body || '').trim()
+            if (!name || !text) return back('/t/' + slug + '/automation-templates', 'err', mAr('اكتب اسم القالب ونص الرسالة', 'Enter the template name and body'))
+            let rec = body.id ? list.find((x) => x.id === body.id) : null
+            if (!rec) {
+              rec = { id: uid('tpl'), createdAt: new Date().toISOString() }
+              list.unshift(rec)
+            }
+            rec.name = name
+            rec.body = text
+            rec.channel = body.channel || 'whatsapp'
+            rec.active = 'on'
+            provision.save(tenant)
+            return back('/t/' + slug + '/automation-templates', 'ok', mAr('تم حفظ القالب', 'Template saved'))
+          }
+          if (parts[3] && parts[4] === 'delete' && req.method === 'POST') {
+            if (!write) return needWrite()
+            tenant.collections.automation_templates = tenant.collections.automation_templates.filter((x) => x.id !== parts[3])
+            provision.save(tenant)
+            return back('/t/' + slug + '/automation-templates', 'ok', mAr('تم حذف القالب', 'Template deleted'))
+          }
+          return redirect(res, '/t/' + slug + '/automation-templates', session, req)
+        }
+
+        if (parts.length === 3 && req.method === 'GET') {
+          return send(res, 200, PA.automationsPage(ctx, flashOf(url)), {}, req, session)
+        }
+        if (parts[3] === 'new' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const rule = AUT.newRule(tenant)
+          provision.save(tenant)
+          return back('/t/' + slug + '/automations/' + rule.id, 'ok', mAr('قاعدة جديدة — اضبط المشغّل ثم أضف الخطوات', 'New rule — set the trigger then add steps'))
+        }
+        if (parts[3] === 'run' && parts[4]) {
+          const run = (tenant.collections.automation_runs || []).find((r) => r.id === parts[4])
+          if (!run) return send(res, 404, 'not found', {}, req, session)
+          const runUrl = '/t/' + slug + '/automations/run/' + run.id
+          if (parts[5] === 'reply' && req.method === 'POST') {
+            if (!write) return needWrite()
+            const n = AUT.onReply(tenant, run.customer_id)
+            provision.save(tenant)
+            return back(runUrl, 'ok', mAr('تم تسجيل رد العميل' + (n ? ' وإيقاف ' + n + ' تشغيل' : ''), 'Reply recorded' + (n ? ', ' + n + ' run(s) stopped' : '')))
+          }
+          if (parts[5] === 'stop' && req.method === 'POST') {
+            if (!write) return needWrite()
+            AUT.stopRun(tenant, run, mAr('إيقاف يدوي', 'Stopped manually'))
+            provision.save(tenant)
+            return back(runUrl, 'ok', mAr('تم إيقاف التشغيل', 'Run stopped'))
+          }
+          if (req.method === 'GET') return send(res, 200, PA.runPage(ctx, run, flashOf(url)), {}, req, session)
+          return redirect(res, runUrl, session, req)
+        }
+
+        const rule = (tenant.collections.automations || []).find((r) => r.id === parts[3])
+        if (!rule) return send(res, 404, 'not found', {}, req, session)
+        const ruleUrl = '/t/' + slug + '/automations/' + rule.id
+
+        if (parts.length === 4 && req.method === 'GET') {
+          return send(res, 200, PA.rulePage(ctx, rule, url.searchParams.get('edit') || '', flashOf(url)), {}, req, session)
+        }
+        if (parts[4] === 'log' && req.method === 'GET') {
+          return send(res, 200, PA.runLogPage(ctx, rule, flashOf(url)), {}, req, session)
+        }
+        if (parts[4] === 'toggle' && req.method === 'POST') {
+          if (!write) return needWrite()
+          rule.active = rule.active === 'on' ? 'off' : 'on'
+          provision.save(tenant)
+          return back(ruleUrl, 'ok', rule.active === 'on' ? mAr('تم تشغيل القاعدة', 'Rule activated') : mAr('تم إيقاف القاعدة', 'Rule paused'))
+        }
+        if (parts[4] === 'save' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const body = await readBody(req)
+          rule.name = String(body.name || rule.name).trim() || rule.name
+          rule.trigger = body.trigger || rule.trigger
+          rule.trigger_days = Number(body.trigger_days || 0)
+          rule.trigger_stage = body.trigger_stage || ''
+          rule.active = body.active === 'off' ? 'off' : 'on'
+          rule.stop_on_reply = body.stop_on_reply === 'on' ? 'on' : 'off'
+          rule.stop_on_stage = body.stop_on_stage === 'on' ? 'on' : 'off'
+          provision.save(tenant)
+          return back(ruleUrl, 'ok', mAr('تم حفظ القاعدة', 'Rule saved'))
+        }
+        if (parts[4] === 'test' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const body = await readBody(req)
+          const customer = (tenant.collections.customers || []).find((c) => c.id === body.customer_id)
+          if (!customer) return back(ruleUrl, 'err', mAr('اختر عميلاً', 'Pick a customer'))
+          if (!(rule.steps || []).length) return back(ruleUrl, 'err', mAr('أضف خطوة واحدة على الأقل قبل التشغيل', 'Add at least one step before running'))
+          const run = AUT.startRun(tenant, rule, customer, { source: 'manual' })
+          provision.save(tenant)
+          return back('/t/' + slug + '/automations/run/' + run.id, 'ok', mAr('بدأ تشغيل تجريبي على ' + customer.name, 'Test run started for ' + customer.name))
+        }
+        if (parts[4] === 'step' && parts[5] === 'add' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const body = await readBody(req)
+          const step = AUT.newStep(body.type || 'message')
+          AUT.applyStep(step, body)
+          rule.steps = rule.steps || []
+          rule.steps.push(step)
+          provision.save(tenant)
+          return back(ruleUrl, 'ok', mAr('تمت إضافة الخطوة', 'Step added'))
+        }
+        if (parts[4] === 'step' && parts[5] && parts[6] === 'update' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const body = await readBody(req)
+          const step = (rule.steps || []).find((x) => x.id === parts[5])
+          if (step) {
+            AUT.applyStep(step, body)
+            provision.save(tenant)
+          }
+          return back(ruleUrl, 'ok', mAr('تم تعديل الخطوة', 'Step updated'))
+        }
+        if (parts[4] === 'step' && parts[5] && parts[6] === 'delete' && req.method === 'POST') {
+          if (!write) return needWrite()
+          rule.steps = (rule.steps || []).filter((x) => x.id !== parts[5])
+          provision.save(tenant)
+          return back(ruleUrl, 'ok', mAr('تم حذف الخطوة', 'Step deleted'))
+        }
+        if (parts[4] === 'step' && parts[5] && parts[6] === 'move' && req.method === 'POST') {
+          if (!write) return needWrite()
+          const body = await readBody(req)
+          const list = rule.steps || []
+          const i = list.findIndex((x) => x.id === parts[5])
+          const j = body.dir === 'up' ? i - 1 : i + 1
+          if (i >= 0 && j >= 0 && j < list.length) {
+            const tmp = list[i]
+            list[i] = list[j]
+            list[j] = tmp
+            provision.save(tenant)
+          }
+          return back(ruleUrl, 'ok', mAr('تم ترتيب الخطوات', 'Steps reordered'))
+        }
+        if (parts[4] === 'delete' && req.method === 'POST') {
+          if (!write) return needWrite()
+          tenant.collections.automations = (tenant.collections.automations || []).filter((x) => x.id !== rule.id)
+          provision.save(tenant)
+          return back('/t/' + slug + '/automations', 'ok', mAr('تم حذف القاعدة', 'Rule deleted'))
+        }
+        return redirect(res, ruleUrl, session, req)
+      }
+
       // reports
       if (parts[2] === 'reports') {
         const type = url.searchParams.get('type') || 'sales_detail'
@@ -951,6 +1130,27 @@ const server = http.createServer(async (req, res) => {
     send(res, 500, '<h1>500</h1><pre>' + esc(err.message || '') + '</pre>', {}, req, session)
   }
 })
+
+// ── automation ticker: advances waits and idle-customer rules every 20 seconds
+const { listTenantSlugs, loadTenant } = require('./lib/store')
+let ticking = false
+setInterval(() => {
+  if (ticking) return
+  ticking = true
+  try {
+    for (const s of listTenantSlugs()) {
+      try {
+        const t = loadTenant(s)
+        if (!t || t.activity !== 'trading') continue
+        if (AUT.tick(t)) provision.save(t)
+      } catch (e) {
+        console.error('[automation tick]', s, e && e.message)
+      }
+    }
+  } finally {
+    ticking = false
+  }
+}, Number(process.env.AUTOMATION_TICK_MS || 20000))
 
 server.listen(PORT, HOST, () => {
   console.log('[takween] listening on ' + HOST + ':' + PORT)
