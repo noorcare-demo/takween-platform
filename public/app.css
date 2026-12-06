@@ -415,3 +415,14 @@ tr.row-link{cursor:pointer}
 .table td{white-space:nowrap}
 .table td.wrap{white-space:normal}
 .row-actions{flex-wrap:nowrap}
+
+/* ── Odoo-shaped accounting lists ─────────────────────── */
+.odoc-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.odoc-bar-form{margin:0}
+.odoc-bar select{font-family:inherit;font-size:13px;font-weight:600;color:var(--ink);padding:8px 12px;
+  border:1px solid var(--line-strong);border-radius:9px;background:#fff;min-width:190px}
+.jbadge{display:inline-block;background:#f4f6fa;color:var(--ink-3);border-radius:6px;padding:1px 7px;font-size:11.4px;font-weight:600}
+.pager{display:flex;align-items:center;gap:6px;margin-inline-start:auto;font-size:12.2px;color:var(--muted)}
+.pager .icon-btn.is-off{opacity:.35;pointer-events:none}
+.olist tfoot td{position:sticky;bottom:0;background:#fbfcfe;border-top:1px solid var(--line);font-weight:600;color:var(--ink);padding:12px 14px}
+.olist tfoot td:first-child{color:var(--muted);font-weight:500}

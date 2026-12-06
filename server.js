@@ -640,6 +640,16 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
       }
       // entities
+      // Odoo-shaped accounting lists (payments, vouchers, journal entries)
+      if (parts[2] === 'accounting' && parts[3] === 'list' && req.method === 'GET') {
+        const ACL = require('./lib/accounting-lists')
+        return send(res, 200, ACL.accountingListPage(ctx, parts[4] || 'vendor', {
+          q: url.searchParams.get('q') || '',
+          status: url.searchParams.get('status') || '',
+          group: url.searchParams.get('group') || '',
+          page: url.searchParams.get('page') || '1',
+        }), {}, req, session)
+      }
       // global search
       if (parts[2] === 'search' && req.method === 'GET') {
         return send(res, 200, T.searchPage(ctx, url.searchParams.get('q') || ''), {}, req, session)
