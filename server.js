@@ -775,6 +775,28 @@ const server = http.createServer(async (req, res) => {
         const fl = flashOf(url) || {}
         if (parts[2] === 'pricelists') {
           if (!sub && req.method === 'GET') return send(res, 200, PL.listPage(ctx, { q: url.searchParams.get('q') || '', flash: fl.msg, err: fl.err }), {}, req, session)
+          if (sub === 'import' && !sub2 && req.method === 'GET') {
+            const up = PL.getUpload(url.searchParams.get('u') || '')
+            return send(res, 200, PL.importPage(ctx, up, { flash: fl.msg, err: fl.err }), {}, req, session)
+          }
+          if (sub === 'upload' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            try {
+              const up = PL.newUpload(body.file)
+              return redirect(res, '/t/' + slug + '/pricelists/import?u=' + encodeURIComponent(up.id), session, req)
+            } catch (e) {
+              return redirect(res, '/t/' + slug + '/pricelists/import?err=' + encodeURIComponent('الملف مش مقروء: ' + (e && e.message)), session, req)
+            }
+          }
+          if (sub === 'import' && sub2 === 'apply' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const up = PL.getUpload(body.upload_id || '')
+            if (!up) return redirect(res, '/t/' + slug + '/pricelists/import?err=' + encodeURIComponent('الملف مش موجود، ارفعه تاني'), session, req)
+            const out = PL.applyImport(tenant, up)
+            provision.save(tenant)
+            const msg = 'تم التطبيق: ' + out.rulesAdded + ' قاعدة، و' + out.listsAdded + ' قايمة جديدة' + (out.pre.bad.length ? ' · ' + out.pre.bad.length + ' صف اتجاهل' : '')
+            return redirect(res, '/t/' + slug + '/pricelists?flash=ok|' + encodeURIComponent(msg), session, req)
+          }
           if (sub === 'template') {
             const { rows, title } = PL.excelTemplate(lang)
             const buf = XLSX.build(rows, { sheet: title })
