@@ -627,6 +627,17 @@ const server = http.createServer(async (req, res) => {
         if (!mod) return send(res, 404, 'module not found', {}, req, session)
         return send(res, 200, T.modulePage(ctx, mod), {}, req, session)
       }
+      // chatter note on a record
+      if (parts[2] === 'chatter' && parts[3] && parts[4] && req.method === 'POST') {
+        if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+        const body = await readBody(req)
+        const txt = String(body.body || '').trim()
+        if (txt) {
+          require('./lib/chatter').note(tenant, parts[3], parts[4], txt, (ctx.user && ctx.user.name) || '')
+          provision.save(tenant)
+        }
+        return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
+      }
       // entities
       if (parts[2] === 'e' && parts[3]) {
         const entKey = parts[3]
@@ -638,7 +649,7 @@ const server = http.createServer(async (req, res) => {
           if (ent.special === 'customers' || ent.special === 'suppliers') {
             return send(res, 200, PT.partnerPage(ctx, entKey, q, flashOf(url)), {}, req, session)
           }
-          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url), url.searchParams.get('from') || '', url.searchParams.get('to') || '', url.searchParams.get('status') || ''), {}, req, session)
+          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url), url.searchParams.get('from') || '', url.searchParams.get('to') || '', url.searchParams.get('status') || '', url.searchParams.get('view') || ''), {}, req, session)
         }
         if (parts[4] === 'new' && req.method === 'GET') {
           return send(res, 200, T.entityForm(ctx, entKey, {}), {}, req, session)
@@ -747,6 +758,16 @@ const server = http.createServer(async (req, res) => {
           } catch (e) {
             console.error('[automation]', e && e.message)
           }
+          try {
+            const CHT = require('./lib/chatter')
+            const who = (ctx.user && ctx.user.name) || ''
+            if (isNew) CHT.log(tenant, entKey, rec.id, lang === 'en' ? 'Record created' : 'أُنشئ السجل', who)
+            if (!isNew && rec.status && String(prevStatus || '') !== String(rec.status)) {
+              CHT.log(tenant, entKey, rec.id, (lang === 'en' ? 'Status: ' : 'الحالة: ') + CHT.statusLabel(prevStatus) + ' ← ' + CHT.statusLabel(rec.status), who)
+            }
+          } catch (e) {
+            console.error('[chatter]', e && e.message)
+          }
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
@@ -760,6 +781,9 @@ const server = http.createServer(async (req, res) => {
             rec.status = 'posted'
             rec.approved_by = (ctx.user && ctx.user.name) || ''
             rec.approved_at = new Date().toISOString()
+            try {
+              require('./lib/chatter').log(tenant, entKey, rec.id, lang === 'en' ? 'Posted by ' + rec.approved_by : 'رُحّل المستند بواسطة ' + rec.approved_by, rec.approved_by)
+            } catch (e) {}
             recomputeDocs(tenant)
             rebuildJournal(tenant)
             provision.save(tenant)

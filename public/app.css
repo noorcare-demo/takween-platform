@@ -299,3 +299,29 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 .pipe-num{width:150px;text-align:end;color:var(--muted);font-size:12.4px}
 .mini-row{padding:10px 0;border-bottom:1px solid #f1f5f9}
 .mini-row:last-child{border-bottom:0}
+
+/* ── Odoo-like status bar ───────────────────────────────── */
+.statusbar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-bottom:14px}
+.st-track{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.st-step{font-size:12.5px;color:#94a3b8;padding:3px 11px;border-radius:999px;background:#f1f5f9;white-space:nowrap}
+.st-step.on{background:#eef2ff;color:#4f46e5}
+.st-step.cur{background:#4f46e5;color:#fff;font-weight:700}
+.st-sep{color:#cbd5e1;font-size:13px}
+.st-actions{margin-inline-start:auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+
+/* ── list / kanban toggle ───────────────────────────────── */
+.viewtoggle{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
+.viewtoggle a{padding:6px 12px;font-size:12.5px;color:#475569;text-decoration:none}
+.viewtoggle a.on{background:#4f46e5;color:#fff;font-weight:700}
+
+/* ── kanban board ───────────────────────────────────────── */
+.kboard{display:flex;gap:12px;overflow-x:auto;padding-bottom:8px;align-items:flex-start}
+.kcol{flex:0 0 240px;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:8px}
+.kcol-h{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:#334155;font-weight:700;padding:2px 6px 8px}
+.kcol-h b{background:#e2e8f0;color:#475569;border-radius:999px;padding:1px 8px;font-size:11.5px}
+.kcol-b{display:flex;flex-direction:column;gap:8px;max-height:560px;overflow:auto}
+.kcard{display:block;background:#fff;border:1px solid var(--line);border-radius:10px;padding:9px 11px;text-decoration:none;color:inherit;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.kcard:hover{border-color:#c7d2fe;box-shadow:0 2px 8px rgba(79,70,229,.10)}
+.kcard-t{font-weight:700;font-size:13px;color:#0f172a}
+.kcard-s{font-size:12px;color:#64748b;margin-top:2px}
+.kcard-a{font-size:12.5px;color:#4f46e5;margin-top:4px;font-weight:700}
