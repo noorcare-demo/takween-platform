@@ -636,6 +636,25 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, T.modulePage(ctx, mod), {}, req, session)
       }
+      // ── a bill from a purchase order, an invoice from a sales order
+      if (parts[2] === 'bills' && parts[3] === 'from-po' && req.method === 'POST') {
+        const body = await readBodyAny(req)
+        const po = (tenant.collections.purchase_orders || []).find((o) => o.id === body.po_id)
+        if (!po) return redirect(res, '/t/' + slug + '/e/purchase_bills', session, req)
+        if (po.bill_id) return redirect(res, '/t/' + slug + '/e/purchase_bills/' + po.bill_id, session, req)
+        const bill = require('./lib/purchases').createBill(tenant, po)
+        provision.save(tenant)
+        return redirect(res, '/t/' + slug + '/e/purchase_bills/' + bill.id + '?flash=ok|' + encodeURIComponent('اتعملت الفاتورة ' + bill.number + ' من ' + po.number), session, req)
+      }
+      if (parts[2] === 'invoices' && parts[3] === 'from-so' && req.method === 'POST') {
+        const body = await readBodyAny(req)
+        const q = (tenant.collections.quotations || []).find((x) => x.id === body.so_id)
+        if (!q) return redirect(res, '/t/' + slug + '/e/sales_invoices', session, req)
+        if (q.invoice_id) return redirect(res, '/t/' + slug + '/e/sales_invoices/' + q.invoice_id, session, req)
+        const inv = require('./lib/sales').createInvoice(tenant, q)
+        provision.save(tenant)
+        return redirect(res, '/t/' + slug + '/e/sales_invoices/' + inv.id + '?flash=ok|' + encodeURIComponent('اتعملت الفاتورة ' + inv.number + ' من ' + q.number), session, req)
+      }
       // ── notification centre
       if (parts[2] === 'notifications') {
         const NT = require('./lib/notifications')
