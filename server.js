@@ -9,7 +9,7 @@ const { computeDoc, recomputeDocs, rebuildJournal, today } = require('./lib/acco
 const MG = require('./lib/manager')
 const XLSX = require('./lib/xlsx')
 const TRD = require('./lib/trading')
-const { verifyPassword, hashPassword, uid, loadPlatform } = require('./lib/store')
+const { verifyPassword, hashPassword, uid, loadPlatform, savePlatform } = require('./lib/store')
 const provision = require('./lib/provision')
 const P = require('./lib/pages-platform')
 const T = require('./lib/pages-tenant')
@@ -1301,6 +1301,126 @@ const server = http.createServer(async (req, res) => {
       // accounting
       if (parts[2] === 'accounting') {
         if (parts.length === 3) return send(res, 200, T.accountingHome(ctx, flashOf(url)), {}, req, session)
+        // ── chart of accounts: import, manual entry, archive
+        if (parts[3] === 'charts') {
+          const CH = require('./lib/pages-charts')
+          const CI = require('./lib/chart-import')
+          const platform = loadPlatform()
+          if (!parts[4] && req.method === 'GET') {
+            return send(res, 200, CH.chartsPage(Object.assign({}, ctx, { platform }), flashOf(url)), {}, req, session)
+          }
+          if (parts[4] === 'upload' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const file = body.file
+            try {
+              const table = CI.parseSheet(file)
+              const mapping = CI.autoMap(table.headers)
+              const id = CH.saveUpload({
+                id: '',
+                filename: (file && file.filename) || '',
+                name: (body.name || '').trim() || (file && file.filename) || '',
+                headers: table.headers,
+                rows: table.rows,
+                mapping,
+              })
+              return redirect(res, '/t/' + slug + '/accounting/charts/import?u=' + encodeURIComponent(id), session, req)
+            } catch (e) {
+              return redirect(res, '/t/' + slug + '/accounting/charts?flash=err|' + encodeURIComponent('الملف مش مقروء: ' + (e && e.message)), session, req)
+            }
+          }
+          if (parts[4] === 'import' && req.method === 'GET') {
+            const up = CH.loadUpload(url.searchParams.get('u') || '')
+            return send(res, 200, CH.chartImportPage(ctx, up), {}, req, session)
+          }
+          if (parts[4] === 'import' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const up = CH.loadUpload(body.upload_id || '')
+            if (!up) return redirect(res, '/t/' + slug + '/accounting/charts?flash=err|' + encodeURIComponent('الملف مش موجود'), session, req)
+            const mapping = {}
+            for (const f of CI.FIELDS) {
+              const v = body['map_' + f.key]
+              if (v) mapping[f.key] = v
+            }
+            up.mapping = mapping
+            if (body.name) up.name = body.name
+            CH.saveUpload(Object.assign({}, up, { id: up.id }))
+            return send(res, 200, CH.chartImportPage(ctx, up, mapping), {}, req, session)
+          }
+          if (parts[4] === 'commit' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const up = CH.loadUpload(body.upload_id || '')
+            if (!up) return redirect(res, '/t/' + slug + '/accounting/charts?flash=err|' + encodeURIComponent('الملف مش موجود'), session, req)
+            const mapping = {}
+            for (const f of CI.FIELDS) {
+              const v = body['map_' + f.key]
+              if (v) mapping[f.key] = v
+            }
+            const pre = CI.preview(tenant, up, mapping)
+            const res1 = CI.commit(tenant, pre.items)
+            const chart = CI.saveChart(platform, {
+              name: (body.name || up.name || up.filename || 'شجرة مستوردة').trim(),
+              source: 'import · ' + (up.filename || ''),
+              tenantSlug: tenant.slug,
+              items: pre.items,
+            })
+            savePlatform(platform)
+            provision.save(tenant)
+            const msg = 'تم الاستيراد: ' + res1.created.length + ' حساب جديد، ' + res1.updated.length + ' تحديث، ' + res1.skipped.length + ' متجاهل · اتخزنت في الأرشيف باسم «' + chart.name + '»'
+            return redirect(res, '/t/' + slug + '/accounting/charts?flash=ok|' + encodeURIComponent(msg), session, req)
+          }
+          if (parts[4] === 'new') {
+            if (req.method === 'GET') return send(res, 200, CH.newAccountPage(ctx), {}, req, session)
+            const body = await readBodyAny(req)
+            const code = String(body.code || '').trim()
+            const name = String(body.name || '').trim()
+            const type = String(body.type || 'asset').trim()
+            const parentCode = String(body.parent || '').trim()
+            const accounts = tenant.collections.accounts || []
+            const err = []
+            if (!code) err.push('الكود مطلوب')
+            if (!name) err.push('الاسم مطلوب')
+            if (accounts.some((a) => String(a.code).trim() === code)) err.push('الكود ' + code + ' مستخدم بالفعل')
+            if (!CI.TYPES.includes(type)) err.push('نوع غير معروف')
+            if (parentCode) {
+              const parent = accounts.find((a) => String(a.code).trim() === parentCode)
+              if (!parent) err.push('الحساب الأب مش موجود')
+              else if (parent.type !== type) err.push('نوع الحساب لازم يطابق نوع الأب')
+            }
+            if (err.length) return send(res, 400, CH.newAccountPage(ctx, body, err.join(' · ')), {}, req, session)
+            accounts.push({
+              id: 'acc-' + code,
+              code,
+              ar: name,
+              en: name,
+              type,
+              parentCode,
+              reconcile: !!body.reconcile,
+              currency: String(body.currency || '').trim(),
+              imported: true,
+            })
+            if (parentCode) {
+              const parent = accounts.find((a) => String(a.code).trim() === parentCode)
+              if (parent) parent.group = true
+            }
+            tenant.collections.accounts = accounts
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/accounting/charts?flash=ok|' + encodeURIComponent('تم إنشاء الحساب ' + code + ' · ' + name), session, req)
+          }
+          if (parts[4] === 'load' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const chart = CI.findChart(platform, body.chart_id || '')
+            if (!chart) return redirect(res, '/t/' + slug + '/accounting/charts?flash=err|' + encodeURIComponent('الشجرة مش موجودة'), session, req)
+            const r = CI.loadChartInto(tenant, chart)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/accounting/charts?flash=ok|' + encodeURIComponent('تم تحميل «' + chart.name + '»: ' + r.created.length + ' حساب جديد، ' + r.updated.length + ' تحديث'), session, req)
+          }
+          if (parts[4] === 'delete' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            platform.charts = (platform.charts || []).filter((c) => c.id !== body.chart_id)
+            savePlatform(platform)
+            return redirect(res, '/t/' + slug + '/accounting/charts?flash=ok|' + encodeURIComponent('اتحذفت من الأرشيف'), session, req)
+          }
+        }
         if (parts[3] === 'accounts') return send(res, 200, T.accountsPage(ctx, url.searchParams.get('q') || ''), {}, req, session)
         if (parts[3] === 'journal') return send(res, 200, T.journalPage(ctx), {}, req, session)
         if (parts[3] === 'reports') return send(res, 200, T.reportsPage(ctx), {}, req, session)
