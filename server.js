@@ -6,6 +6,7 @@ const crypto = require('crypto')
 const { tt, money } = require('./lib/i18n')
 const { getIndustry, moduleOfEntity } = require('./lib/industries')
 const { computeDoc, recomputeDocs, rebuildJournal, today } = require('./lib/accounting')
+const MG = require('./lib/manager')
 const XLSX = require('./lib/xlsx')
 const TRD = require('./lib/trading')
 const { verifyPassword, hashPassword, uid, loadPlatform } = require('./lib/store')
@@ -639,6 +640,42 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
       }
       // entities
+      // manager approvals inbox
+      if (parts[2] === 'approvals') {
+        if (!parts[3] && req.method === 'GET') return send(res, 200, MG.approvalsPage(ctx, flashOf(url)), {}, req, session)
+        if (parts[3] === 'limits' && req.method === 'POST') {
+          if (!['admin', 'manager'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const body = await readBody(req)
+          MG.saveLimits(tenant, body)
+          MG.audit(tenant, { by: (ctx.user && ctx.user.name) || '', role: (ctx.user && ctx.user.role) || '', action: 'limits', model: 'settings', resId: 'limits', note: lang === 'en' ? 'approval limits changed' : 'تعديل حدود الاعتماد' })
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/approvals', session, req)
+        }
+        if (parts[3] && parts[4] && (parts[5] === 'approve' || parts[5] === 'reject') && req.method === 'POST') {
+          if (!['admin', 'manager'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const entKey = parts[3]
+          const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
+          if (!rec) return send(res, 404, 'not found', {}, req, session)
+          const who = (ctx.user && ctx.user.name) || ''
+          const en = lang === 'en'
+          if (parts[5] === 'approve') {
+            rec.approval_state = 'approved'
+            rec.approved_by = who
+            rec.approved_at = new Date().toISOString()
+            rec.status = 'posted'
+            try { require('./chatter').log(tenant, entKey, rec.id, (en ? 'Approved and posted by ' : 'اعتُمد ورُحّل بواسطة ') + who, who) } catch (e) {}
+          } else {
+            rec.approval_state = 'rejected'
+            rec.status = 'draft'
+            try { require('./chatter').log(tenant, entKey, rec.id, (en ? 'Rejected by ' : 'رُفض بواسطة ') + who, who) } catch (e) {}
+          }
+          MG.audit(tenant, { by: who, role: (ctx.user && ctx.user.role) || '', action: parts[5], model: entKey, resId: rec.id, ref: rec.number || '', note: MG.reasonText(rec, lang) })
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/approvals', session, req)
+        }
+      }
       if (parts[2] === 'e' && parts[3]) {
         const entKey = parts[3]
         const ent = industry.entities[entKey]
@@ -711,6 +748,17 @@ const server = http.createServer(async (req, res) => {
               }
             }
             computeDoc(tenant, ent, rec)
+            // limits, discount ceilings and credit caps: anything above the
+            // manager's thresholds lands in the approvals inbox instead of posting
+            const chk = MG.checkDoc(tenant, entKey, rec)
+            if (chk.needs && !['posted', 'paid'].includes(rec.status)) {
+              rec.approval_state = 'pending'
+              rec.approval_reasons = chk.reasons
+              if (!rec.requested_by) rec.requested_by = (ctx.user && ctx.user.name) || ''
+            } else if (!chk.needs && rec.approval_state === 'pending') {
+              rec.approval_state = ''
+              rec.approval_reasons = []
+            }
             // a wallet receipt draws the wallet down: keep the movement history in step
             // (the movement itself posts nothing; the voucher already posted Dr 2300 / Cr 1200)
             if (entKey === 'receipt_vouchers') {
