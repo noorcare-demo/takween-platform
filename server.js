@@ -775,6 +775,22 @@ const server = http.createServer(async (req, res) => {
         const fl = flashOf(url) || {}
         if (parts[2] === 'pricelists') {
           if (!sub && req.method === 'GET') return send(res, 200, PL.listPage(ctx, { q: url.searchParams.get('q') || '', flash: fl.msg, err: fl.err }), {}, req, session)
+          if (sub === 'template') {
+            const { rows, title } = PL.excelTemplate(lang)
+            const buf = XLSX.build(rows, { sheet: title })
+            return send(res, 200, buf, {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="pricelists-template.xlsx"; filename*=UTF-8\'\'' + encodeURIComponent(title + '.xlsx'),
+            }, req, session)
+          }
+          if (sub === 'export') {
+            const { rows, title } = PL.excelExport(tenant, lang)
+            const buf = XLSX.build(rows, { sheet: title })
+            return send(res, 200, buf, {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="pricelists.xlsx"; filename*=UTF-8\'\'' + encodeURIComponent(title + '.xlsx'),
+            }, req, session)
+          }
           if (sub === 'new' && req.method === 'POST') {
             const body = await readBodyAny(req)
             const list = PL.createList(tenant, body)
