@@ -643,10 +643,19 @@ const server = http.createServer(async (req, res) => {
       // manager dashboard
       if (parts[2] === 'manager' && req.method === 'GET') {
         const MD = require('./lib/manager-dashboard')
-        return send(res, 200, MD.managerDashboard(ctx, {
+        const q = {
           from: url.searchParams.get('from') || '',
           to: url.searchParams.get('to') || '',
-        }), {}, req, session)
+          view: url.searchParams.get('view') || '',
+          kpi: url.searchParams.get('kpi') || '',
+          bfrom: url.searchParams.get('bfrom') || '',
+          bto: url.searchParams.get('bto') || '',
+          cat: url.searchParams.get('cat') || '',
+          customer: url.searchParams.get('customer') || '',
+        }
+        if (parts[3] === 'drill') return send(res, 200, MD.managerDrill(ctx, q), {}, req, session)
+        if (parts[3]) return send(res, 404, 'not found', {}, req, session)
+        return send(res, 200, MD.managerDashboard(ctx, q), {}, req, session)
       }
       // Odoo-shaped accounting lists (payments, vouchers, journal entries)
       if (parts[2] === 'accounting' && parts[3] === 'list' && req.method === 'GET') {
