@@ -1291,6 +1291,47 @@ const server = http.createServer(async (req, res) => {
           }
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'approved')), session, req)
         }
+        if (parts[4] && parts[5] === 'extra-cost' && req.method === 'POST') {
+          if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const coll = tenant.collections[entKey] || []
+          const rec = coll.find((r) => r.id === parts[4])
+          if (!rec) return send(res, 404, 'not found', {}, req, session)
+          const linkKey = entKey === 'sales_invoices' ? 'extra_invoices' : 'extra_bills'
+          const LENT = tenant.industryRef.entities[linkKey]
+          if (!LENT) return send(res, 404, 'not found', {}, req, session)
+          tenant.collections[linkKey] = tenant.collections[linkKey] || []
+          tenant.counters[linkKey] = (tenant.counters[linkKey] || 5000) + 1
+          const doc = {
+            id: uid('rec'),
+            createdAt: new Date().toISOString(),
+            number: (LENT.numberPrefix || 'EXT') + '-' + tenant.counters[linkKey],
+            partner_id: rec.partner_id,
+            date: today(),
+            due_date: rec.due_date || new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10),
+            currency: rec.currency || tenant.currency,
+            status: 'draft',
+            source_entity: entKey,
+            source_id: rec.id,
+            source_number: rec.number || '',
+            lines: (rec.services || []).map((s) => ({
+              desc: s.desc,
+              qty: s.qty,
+              price: s.price,
+              account: s.account || (entKey === 'purchase_bills' ? '5600' : ''),
+            })),
+          }
+          if (!doc.lines.length) doc.lines = [{ desc: '', qty: 1, price: 0 }]
+          computeDoc(tenant, LENT, doc)
+          tenant.collections[linkKey].push(doc)
+          rec.extra_cost_id = doc.id
+          rec.services = []
+          const GENT = tenant.industryRef.entities[entKey]
+          if (GENT) computeDoc(tenant, GENT, rec)
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/e/' + linkKey + '/' + doc.id + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
+        }
         if (parts[4] && (parts[5] === 'print' || parts[5] === 'preview') && req.method === 'GET') {
           const html = PT.invoicePrint(ctx, entKey, parts[4], parts[5] === 'preview')
           if (!html) return send(res, 404, 'not found', {}, req, session)
