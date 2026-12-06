@@ -626,7 +626,72 @@ const server = http.createServer(async (req, res) => {
       if (parts[2] === 'm' && parts[3]) {
         const mod = industry.modules.find((m) => m.key === parts[3])
         if (!mod) return send(res, 404, 'module not found', {}, req, session)
+        if (mod.key === 'sales' && industry.entities.quotations) {
+          const SAL = require('./lib/sales')
+          return send(res, 200, SAL.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '', view: url.searchParams.get('view') || '' }), {}, req, session)
+        }
         return send(res, 200, T.modulePage(ctx, mod), {}, req, session)
+      }
+      // ── sales: quotations → sales orders → invoices
+      if (parts[2] === 'sales') {
+        const SAL = require('./lib/sales')
+        const sub = parts[3] || ''
+        const sub2 = parts[4] || ''
+        if (!sub && req.method === 'GET') {
+          return send(res, 200, SAL.listPage(ctx, {
+            q: url.searchParams.get('q') || '',
+            state: url.searchParams.get('state') || '',
+            view: url.searchParams.get('view') || '',
+          }), {}, req, session)
+        }
+        if (sub === 'settings' && req.method === 'GET') return send(res, 200, SAL.settingsPage(ctx, (flashOf(url) || {}).msg), {}, req, session)
+        if (sub === 'settings' && req.method === 'POST') {
+          const body = await readBodyAny(req)
+          SAL.saveSettings(tenant, body)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/sales/settings?flash=ok|' + encodeURIComponent('تم حفظ إعدادات المبيعات'), session, req)
+        }
+        if (sub === 'new' && !sub2 && req.method === 'GET') return send(res, 200, SAL.formPage(ctx, null), {}, req, session)
+        if ((sub === 'new' && sub2 === 'save') || (sub && sub2 === 'save')) {
+          if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/sales', session, req)
+          const body = await readBodyAny(req)
+          const targetId = sub === 'new' ? '' : sub
+          const doc = SAL.saveQuotation(tenant, targetId, body)
+          const action = body.action || 'save'
+          let msg = 'تم حفظ عرض السعر'
+          if (action === 'send') {
+            doc.state = 'sent'
+            msg = 'تم إرسال عرض السعر (تسجيل الإرسال)'
+          } else if (action === 'confirm') {
+            doc.state = 'sale'
+            msg = 'تم تأكيد العرض وتحويله لأمر بيع'
+          } else if (action === 'cancel') {
+            doc.state = 'cancel'
+            msg = 'تم إلغاء العرض'
+          } else if (action === 'invoice') {
+            if (doc.state !== 'sale') {
+              msg = 'لازم تأكيد الأمر الأول قبل إنشاء الفاتورة'
+            } else if (doc.invoice_id) {
+              msg = 'العرض ده ليه فاتورة بالفعل'
+            } else {
+              const inv = SAL.createInvoice(tenant, doc)
+              msg = 'تم إنشاء الفاتورة ' + inv.number
+            }
+          }
+          Object.assign(doc, SAL.calcTotals(tenant, doc))
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/sales/' + doc.id + '?flash=ok|' + encodeURIComponent(msg), session, req)
+        }
+        if (sub && sub2 === 'print' && req.method === 'GET') {
+          const html = SAL.printPage(ctx, sub)
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (sub && !sub2 && req.method === 'GET') {
+          const html = SAL.formPage(ctx, sub, { flash: (flashOf(url) || {}).msg })
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
       }
       // chatter note on a record
       if (parts[2] === 'chatter' && parts[3] && parts[4] && req.method === 'POST') {
