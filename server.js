@@ -649,7 +649,7 @@ const server = http.createServer(async (req, res) => {
           if (ent.special === 'customers' || ent.special === 'suppliers') {
             return send(res, 200, PT.partnerPage(ctx, entKey, q, flashOf(url)), {}, req, session)
           }
-          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url), url.searchParams.get('from') || '', url.searchParams.get('to') || '', url.searchParams.get('status') || '', url.searchParams.get('view') || ''), {}, req, session)
+          return send(res, 200, T.entityPage(ctx, entKey, q, flashOf(url), url.searchParams.get('from') || '', url.searchParams.get('to') || '', url.searchParams.get('status') || '', url.searchParams.get('view') || '', url.searchParams.get('flag') || ''), {}, req, session)
         }
         if (parts[4] === 'new' && req.method === 'GET') {
           return send(res, 200, T.entityForm(ctx, entKey, {}), {}, req, session)
@@ -700,6 +700,16 @@ const server = http.createServer(async (req, res) => {
             }
             if (!rec.date) rec.date = today()
             if (!rec.status) rec.status = 'draft'
+            if (entKey === 'sales_invoices') {
+              if (!rec.is_credit_note) rec.is_credit_note = 'no'
+              const TERM_DAYS = { immediate: 0, net15: 15, net30: 30, net45: 45, net60: 60 }
+              const days = TERM_DAYS[rec.payment_terms]
+              if (days !== undefined && rec.date) {
+                const d = new Date(String(rec.date) + 'T00:00:00Z')
+                d.setUTCDate(d.getUTCDate() + days)
+                rec.due_date = d.toISOString().slice(0, 10)
+              }
+            }
             computeDoc(tenant, ent, rec)
             // a wallet receipt draws the wallet down: keep the movement history in step
             // (the movement itself posts nothing; the voucher already posted Dr 2300 / Cr 1200)
@@ -789,6 +799,64 @@ const server = http.createServer(async (req, res) => {
             provision.save(tenant)
           }
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'approved')), session, req)
+        }
+        if (parts[4] && (parts[5] === 'print' || parts[5] === 'preview') && req.method === 'GET') {
+          const html = PT.invoicePrint(ctx, entKey, parts[4], parts[5] === 'preview')
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (parts[4] && ['reset', 'credit-note', 'reverse'].includes(parts[5]) && req.method === 'POST') {
+          if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const coll = tenant.collections[entKey] || (tenant.collections[entKey] = [])
+          const rec = coll.find((r) => r.id === parts[4])
+          if (!rec) return send(res, 404, 'not found', {}, req, session)
+          const who = (ctx.user && ctx.user.name) || ''
+          const CHT = require('./lib/chatter')
+          const en = lang === 'en'
+          if (parts[5] === 'reset') {
+            rec.status = 'draft'
+            rec.approved_by = ''
+            rec.approved_at = ''
+            try { CHT.log(tenant, entKey, rec.id, en ? 'Reset to draft' : 'أُعيد تعيين المستند كمسودة', who) } catch (e) {}
+            recomputeDocs(tenant)
+            rebuildJournal(tenant)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/e/' + entKey + '/' + rec.id, session, req)
+          }
+          // credit note / reverse: a new document linked to the one it corrects
+          const isReverse = parts[5] === 'reverse'
+          const num = (ent.numberPrefix || 'DOC') + '-CN'
+          tenant.counters[entKey] = (tenant.counters[entKey] || 1000) + 1
+          const doc = {
+            id: uid('rec'),
+            createdAt: new Date().toISOString(),
+            number: num + tenant.counters[entKey],
+            partner_id: rec.partner_id,
+            date: today(),
+            currency: rec.currency || tenant.currency,
+            status: 'draft',
+            price_type: rec.price_type,
+            delivery_status: 'preparing',
+            delivered_qty: 0,
+            is_credit_note: isReverse ? 'no' : 'yes',
+            original_id: rec.id,
+            client_ref: rec.number || '',
+            credit_reason: (isReverse ? (en ? 'Reversal of credit note ' : 'عكس إشعار مدين رقم ') : (en ? 'Credit note on invoice ' : 'إشعار مدين على الفاتورة ')) + (rec.number || ''),
+            notes: (isReverse ? (en ? 'Reversal of credit note ' : 'عكس إشعار مدين رقم ') : (en ? 'Credit note on invoice ' : 'إشعار مدين على الفاتورة ')) + (rec.number || ''),
+            reviewed: 'no',
+            einvoice_sent: 'no',
+            lines: (rec.lines || []).map((l) => Object.assign({}, l)),
+          }
+          coll.unshift(doc)
+          computeDoc(tenant, ent, doc)
+          try {
+            CHT.log(tenant, entKey, rec.id, (isReverse ? (en ? 'Reversed by ' : 'عُكس بإشعار رقم ') : (en ? 'Credit note created: ' : 'أُنشئ إشعار مدين رقم ')) + doc.number, who)
+            CHT.log(tenant, entKey, doc.id, (isReverse ? (en ? 'Reversal of ' : 'عكس المستند ') : (en ? 'Credit note for ' : 'إشعار مدين على ')) + (rec.number || ''), who)
+          } catch (e) {}
+          recomputeDocs(tenant)
+          rebuildJournal(tenant)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/e/' + entKey + '/' + doc.id, session, req)
         }
         if (parts[4] && parts[5] === 'delete' && req.method === 'POST') {
           if (!['admin', 'manager', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')) return send(res, 403, '<h1>403</h1>', {}, req, session)

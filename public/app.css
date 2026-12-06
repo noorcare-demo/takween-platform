@@ -325,3 +325,13 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 .kcard-t{font-weight:700;font-size:13px;color:#0f172a}
 .kcard-s{font-size:12px;color:#64748b;margin-top:2px}
 .kcard-a{font-size:12.5px;color:#4f46e5;margin-top:4px;font-weight:700}
+
+/* ── Odoo-style document tabs and action bar ────────────── */
+.doc-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px}
+.doc-actions form{margin:0}
+.doctabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin:16px 0 0}
+.doctab{background:none;border:0;border-bottom:2px solid transparent;padding:9px 14px;font-size:13px;color:#64748b;cursor:pointer;font-family:inherit}
+.doctab:hover{color:#4f46e5}
+.doctab.on{color:#4f46e5;border-bottom-color:#4f46e5;font-weight:700}
+.tabpane{display:none;padding-top:14px}
+.tabpane.on{display:block}
