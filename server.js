@@ -1059,6 +1059,13 @@ const server = http.createServer(async (req, res) => {
           const who = (ctx.user && ctx.user.name) || ''
           const en = lang === 'en'
           if (parts[5] === 'approve') {
+            const _ent = (tenant.industryRef && tenant.industryRef.entities && tenant.industryRef.entities[entKey]) || {}
+            const _lines = (rec.lines || []).filter((l) => l && (l.item || l.description || l.name || Number(l.qty || l.quantity || 0) > 0)).length
+            const _svc = (rec.services || []).filter((l) => l && (l.description || l.name || Number(l.qty || 0) > 0)).length
+            if (_ent.doc && _ent.lines && _lines === 0 && _svc === 0) {
+              const msg = en ? 'Add at least one line before posting.' : 'أضف بند واحد على الأقل قبل الترحيل.'
+              return redirect(res, '/t/' + tenant.slug + '/e/' + entKey + '/' + rec.id + '?err=' + encodeURIComponent(msg), session, req)
+            }
             rec.approval_state = 'approved'
             rec.approved_by = who
             rec.approved_at = new Date().toISOString()
@@ -1417,7 +1424,7 @@ const server = http.createServer(async (req, res) => {
         if (parts.length === 5 && req.method === 'GET') {
           const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           if (!rec) return redirect(res, '/t/' + slug + '/e/' + entKey, session, req)
-          return send(res, 200, T.entityForm(ctx, entKey, rec), {}, req, session)
+          return send(res, 200, T.entityForm(ctx, entKey, rec, url.searchParams.get('err') || ''), {}, req, session)
         }
       }
       // one-screen payment against a single invoice / bill
