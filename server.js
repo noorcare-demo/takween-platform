@@ -636,6 +636,22 @@ const server = http.createServer(async (req, res) => {
         }
         return send(res, 200, T.modulePage(ctx, mod), {}, req, session)
       }
+      // ── notification centre
+      if (parts[2] === 'notifications') {
+        const NT = require('./lib/notifications')
+        const flr = flashOf(url) || {}
+        if (!parts[3] && req.method === 'GET') return send(res, 200, NT.page(ctx, flr.msg), {}, req, session)
+        if (parts[3] === 'read-all' && req.method === 'POST') {
+          NT.markAllRead(tenant, ctx.lang)
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/notifications?flash=ok|' + encodeURIComponent('اتعلم الكل كمقروء'), session, req)
+        }
+        if (parts[3] && parts[4] === 'read' && req.method === 'POST') {
+          NT.markRead(tenant, decodeURIComponent(parts[3]))
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/notifications?flash=ok|' + encodeURIComponent('اتعلم كمقروء'), session, req)
+        }
+      }
       // ── sales: quotations → sales orders → invoices
       if (parts[2] === 'sales') {
         const SAL = require('./lib/sales')
