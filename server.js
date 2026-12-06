@@ -630,6 +630,10 @@ const server = http.createServer(async (req, res) => {
           const SAL = require('./lib/sales')
           return send(res, 200, SAL.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '', view: url.searchParams.get('view') || '' }), {}, req, session)
         }
+        if (mod.key === 'purchase') {
+          const PUR = require('./lib/purchases')
+          return send(res, 200, PUR.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '', view: url.searchParams.get('view') || '' }), {}, req, session)
+        }
         return send(res, 200, T.modulePage(ctx, mod), {}, req, session)
       }
       // ── sales: quotations → sales orders → invoices
@@ -689,6 +693,76 @@ const server = http.createServer(async (req, res) => {
         }
         if (sub && !sub2 && req.method === 'GET') {
           const html = SAL.formPage(ctx, sub, { flash: (flashOf(url) || {}).msg })
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+      }
+      // ── purchases: RFQ → purchase order → receipt → vendor bill
+      if (parts[2] === 'purchases') {
+        const PUR = require('./lib/purchases')
+        const sub = parts[3] || ''
+        const sub2 = parts[4] || ''
+        if (!sub && req.method === 'GET') {
+          return send(res, 200, PUR.listPage(ctx, {
+            q: url.searchParams.get('q') || '',
+            state: url.searchParams.get('state') || '',
+            view: url.searchParams.get('view') || '',
+          }), {}, req, session)
+        }
+        if (sub === 'new' && !sub2 && req.method === 'GET') return send(res, 200, PUR.formPage(ctx, null), {}, req, session)
+        if ((sub === 'new' && sub2 === 'save') || (sub && sub2 === 'save')) {
+          if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/purchases', session, req)
+          const body = await readBodyAny(req)
+          const targetId = sub === 'new' ? '' : sub
+          const doc = PUR.saveOrder(tenant, targetId, body)
+          const action = body.action || 'save'
+          let msg = 'تم حفظ أمر الشراء'
+          if (action === 'send') {
+            doc.state = 'sent'
+            msg = 'تم إرسال طلب عرض السعر للمورد (تسجيل الإرسال)'
+          } else if (action === 'confirm') {
+            doc.state = 'purchase'
+            msg = 'تم تأكيد الأمر وتحويله لأمر شراء'
+          } else if (action === 'receive') {
+            if (doc.state !== 'purchase') {
+              msg = 'لازم تأكيد الأمر الأول قبل الاستلام'
+            } else {
+              PUR.receiveGoods(tenant, doc)
+              msg = 'تم استلام البضاعة وتحديث المخزون'
+            }
+          } else if (action === 'bill') {
+            if (doc.bill_id) {
+              msg = 'الأمر ده ليه فاتورة بالفعل'
+            } else if (!['purchase', 'received'].includes(doc.state)) {
+              msg = 'لازم تأكيد الأمر الأول قبل إنشاء الفاتورة'
+            } else {
+              const bill = PUR.createBill(tenant, doc)
+              msg = 'تم إنشاء فاتورة المورد ' + bill.number
+            }
+          } else if (action === 'debit_note') {
+            if (doc.state !== 'received') {
+              msg = 'الإشعار المدين بيتعمل بعد استلام البضاعة'
+            } else if (doc.return_id) {
+              msg = 'الأمر ده ليه إشعار مدين بالفعل'
+            } else {
+              const note = PUR.createDebitNote(tenant, doc)
+              msg = 'تم إنشاء إشعار مدين ' + note.number
+            }
+          } else if (action === 'cancel') {
+            doc.state = 'cancel'
+            msg = 'تم إلغاء أمر الشراء'
+          }
+          Object.assign(doc, PUR.calcTotals(tenant, doc))
+          provision.save(tenant)
+          return redirect(res, '/t/' + slug + '/purchases/' + doc.id + '?flash=ok|' + encodeURIComponent(msg), session, req)
+        }
+        if (sub && sub2 === 'print' && req.method === 'GET') {
+          const html = PUR.printPage(ctx, sub)
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (sub && !sub2 && req.method === 'GET') {
+          const html = PUR.formPage(ctx, sub, { flash: (flashOf(url) || {}).msg })
           if (!html) return send(res, 404, 'not found', {}, req, session)
           return send(res, 200, html, {}, req, session)
         }
