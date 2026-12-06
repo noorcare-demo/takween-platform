@@ -197,7 +197,7 @@ const server = http.createServer(async (req, res) => {
       return send(
         res,
         200,
-        JSON.stringify({ app: 'takween', commit: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7), features: ['v2-settings', 'statements', 'einvoice-request'] }),
+        JSON.stringify({ app: 'takween', commit: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7), features: ['v2-settings', 'statements', 'einvoice-request', 'crm'] }),
         { 'Content-Type': 'application/json' },
         req,
         session
@@ -496,7 +496,130 @@ const server = http.createServer(async (req, res) => {
 
       // dashboard
       if (parts.length === 2 && req.method === 'GET') {
+        if (industry.key === 'crm') {
+          if (AUT.ensure(tenant)) provision.save(tenant)
+          return send(res, 200, require('./lib/pages-crm').dashboard(ctx), {}, req, session)
+        }
         return send(res, 200, T.tenantDashboard(ctx), {}, req, session)
+      }
+
+      // ── CRM screens: pipeline, customer file, follow-ups
+      if (industry.key === 'crm') {
+        if (AUT.ensure(tenant)) provision.save(tenant)
+        const CRM = require('./lib/pages-crm')
+        const mAr = (ar, en) => (lang === 'en' ? en : ar)
+        const write = ['admin', 'manager', 'sales', 'accountant'].includes((ctx.user && ctx.user.role) || 'admin')
+        const backTo = (loc, type, msg) => redirect(res, loc + '?flash=' + type + '|' + encodeURIComponent(msg), session, req)
+
+        if (parts[2] === 'pipeline' && req.method === 'GET') {
+          return send(res, 200, CRM.pipelinePage(ctx, flashOf(url)), {}, req, session)
+        }
+        if (parts[2] === 'customers' && req.method === 'GET') {
+          return send(
+            res,
+            200,
+            CRM.customersPage(ctx, url.searchParams.get('q') || '', url.searchParams.get('stage') || '', flashOf(url)),
+            {},
+            req,
+            session
+          )
+        }
+        if (parts[2] === 'activities' && req.method === 'GET') {
+          return send(res, 200, CRM.activitiesPage(ctx, url.searchParams.get('f') || 'today', flashOf(url)), {}, req, session)
+        }
+        if (parts[2] === 'customer' && parts[3]) {
+          const cu = (tenant.collections.customers || []).find((c) => c.id === parts[3])
+          if (!cu) return redirect(res, '/t/' + slug + '/customers', session, req)
+          const back = '/t/' + slug + '/customer/' + cu.id
+          if (req.method === 'GET') return send(res, 200, CRM.customerPage(ctx, cu, flashOf(url)), {}, req, session)
+          if (!write) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const body = await readBody(req)
+          if (parts[4] === 'stage') {
+            const to = String(body.stage || '')
+            const from = cu.stage || 'new'
+            if (!AUT.STAGES.some((x) => x.v === to)) return backTo(back, 'err', mAr('مرحلة غير معروفة', 'Unknown stage'))
+            if (to !== from) {
+              const at = new Date().toISOString()
+              cu.stage = to
+              cu.stage_changed_at = at
+              cu.last_activity_at = at
+              cu.history = cu.history || []
+              cu.history.unshift({ at, type: 'stage', from, to, by: (ctx.user && ctx.user.name) || '' })
+              try {
+                AUT.onStageChanged(tenant, cu, from, to, 'manual')
+              } catch (e) {
+                console.error('[automation]', e && e.message)
+              }
+              provision.save(tenant)
+              return backTo(back, 'ok', mAr('تم تحديث المرحلة إلى ' + AUT.stageLabel(to, lang), 'Stage updated'))
+            }
+            return backTo(back, 'ok', mAr('المرحلة كما هي', 'Stage unchanged'))
+          }
+          if (parts[4] === 'reply') {
+            const n = AUT.onReply(tenant, cu.id)
+            provision.save(tenant)
+            return backTo(back, 'ok', mAr('تم تسجيل ردّ العميل' + (n ? ' وإيقاف ' + n + ' تشغيل' : ''), 'Customer reply logged' + (n ? ', ' + n + ' run(s) stopped' : '')))
+          }
+          if (parts[4] === 'activity') {
+            const title = String(body.title || '').trim()
+            if (!title) return backTo(back, 'err', mAr('اكتب عنوان المتابعة', 'Enter a follow-up title'))
+            tenant.collections.activities = tenant.collections.activities || []
+            tenant.collections.activities.unshift({
+              id: uid('rec'),
+              createdAt: new Date().toISOString(),
+              title,
+              customer_id: cu.id,
+              type: body.type || 'task',
+              due_at: body.due_at || today(),
+              status: 'open',
+              owner: cu.owner || (ctx.user && ctx.user.name) || '',
+              note: '',
+            })
+            provision.save(tenant)
+            return backTo(back, 'ok', mAr('تمت إضافة المتابعة', 'Follow-up added'))
+          }
+          if (parts[4] === 'note') {
+            const txt = String(body.body || '').trim()
+            if (!txt) return backTo(back, 'err', mAr('اكتب نص الملاحظة', 'Write the note first'))
+            tenant.collections.notes = tenant.collections.notes || []
+            tenant.collections.notes.unshift({
+              id: uid('rec'),
+              createdAt: new Date().toISOString(),
+              customer_id: cu.id,
+              body: txt,
+              author: (ctx.user && ctx.user.name) || '',
+            })
+            provision.save(tenant)
+            return backTo(back, 'ok', mAr('تم حفظ الملاحظة', 'Note saved'))
+          }
+          return redirect(res, back, session, req)
+        }
+        if (parts[2] === 'activity' && parts[3] && parts[4] === 'done' && req.method === 'POST') {
+          if (!write) return send(res, 403, '<h1>403</h1>', {}, req, session)
+          const body = await readBody(req)
+          const src = body.src === 'auto' ? 'auto' : 'manual'
+          const coll = src === 'auto' ? tenant.collections.automation_activities || [] : tenant.collections.activities || []
+          const a = coll.find((x) => x.id === parts[3])
+          if (a) {
+            a.status = 'done'
+            a.done_at = new Date().toISOString()
+            a.done_by = (ctx.user && ctx.user.name) || ''
+            const cu = (tenant.collections.customers || []).find((c) => c.id === a.customer_id)
+            if (cu) {
+              cu.last_activity_at = a.done_at
+              cu.history = cu.history || []
+              cu.history.unshift({ at: a.done_at, type: 'activity', text: mAr('أُتمّت متابعة: ', 'Follow-up done: ') + (a.title || ''), by: a.done_by })
+              try {
+                AUT.fire(tenant, 'activity_done', cu, { source: 'event' })
+              } catch (e) {
+                console.error('[automation]', e && e.message)
+              }
+            }
+            provision.save(tenant)
+          }
+          const back = body.back ? String(body.back) : '/t/' + slug + '/activities'
+          return backTo(back, 'ok', mAr('تم إتمام المتابعة', 'Follow-up completed'))
+        }
       }
       // module
       if (parts[2] === 'm' && parts[3]) {
