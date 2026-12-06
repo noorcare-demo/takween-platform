@@ -1293,7 +1293,7 @@ const server = http.createServer(async (req, res) => {
       // accounting
       if (parts[2] === 'accounting') {
         if (parts.length === 3) return send(res, 200, T.accountingHome(ctx, flashOf(url)), {}, req, session)
-        if (parts[3] === 'accounts') return send(res, 200, T.accountsPage(ctx), {}, req, session)
+        if (parts[3] === 'accounts') return send(res, 200, T.accountsPage(ctx, url.searchParams.get('q') || ''), {}, req, session)
         if (parts[3] === 'journal') return send(res, 200, T.journalPage(ctx), {}, req, session)
         if (parts[3] === 'reports') return send(res, 200, T.reportsPage(ctx), {}, req, session)
       }

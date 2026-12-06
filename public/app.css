@@ -442,3 +442,4 @@ tr.row-link{cursor:pointer}
   font-family:inherit;font-size:12.8px;color:var(--ink-3);padding:8px 10px;border-radius:8px;cursor:pointer}
 .docmenu-body a:hover,.docmenu-body button:hover{background:#f6f7fb;color:var(--brand-ink)}
 .docmenu-body form{margin:0}
+.olist-group td{background:#f8fafc;font-weight:600;color:var(--ink-3);font-size:12px;letter-spacing:.02em;border-bottom:1px solid var(--line)}
