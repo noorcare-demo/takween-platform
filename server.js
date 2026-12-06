@@ -655,6 +655,49 @@ const server = http.createServer(async (req, res) => {
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/sales/settings?flash=ok|' + encodeURIComponent('تم حفظ إعدادات المبيعات'), session, req)
         }
+        // ── delivery orders: their own document in sales
+        if (sub === 'deliveries') {
+          const DEL = require('./lib/deliveries')
+          const r1 = parts[5] || ''
+          const flr = flashOf(url) || {}
+          if (!sub2 && req.method === 'GET') {
+            return send(res, 200, DEL.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '' }), {}, req, session)
+          }
+          if (sub2 === 'new' && !r1 && req.method === 'GET') {
+            return send(res, 200, DEL.formPage(ctx, null, { soId: url.searchParams.get('so') || '' }), {}, req, session)
+          }
+          if ((sub2 === 'new' && r1 === 'save') || (sub2 && r1 === 'save')) {
+            if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/sales/deliveries', session, req)
+            const body = await readBodyAny(req)
+            const target = sub2 === 'new' ? '' : sub2
+            const rec = DEL.saveDelivery(tenant, target, body)
+            if (!rec) return redirect(res, '/t/' + slug + '/sales/deliveries?err=' + encodeURIComponent('اختار أمر بيع الأول'), session, req)
+            let msg = 'تم حفظ التسليم كمسودة'
+            const action = body.action || 'save'
+            if (action === 'post') {
+              DEL.postDelivery(tenant, rec)
+              msg = 'تم التسليم وترحيله — المخزون اتحدّث بالكمية المسلَّمة'
+            } else if (action === 'cancel') {
+              DEL.cancelDelivery(tenant, rec)
+              msg = 'تم إلغاء التسليم'
+            }
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/sales/deliveries/' + rec.id + '?flash=ok|' + encodeURIComponent(msg), session, req)
+          }
+          if (sub2 && r1 === 'invoice' && req.method === 'POST') {
+            const rec = (tenant.collections.sales_deliveries || []).find((r) => r.id === sub2)
+            if (!rec || rec.status !== 'done') return redirect(res, '/t/' + slug + '/sales/deliveries', session, req)
+            if (rec.invoice_id) return redirect(res, '/t/' + slug + '/sales/deliveries/' + rec.id + '?flash=ok|' + encodeURIComponent('التسليم ده ليه فاتورة بالفعل'), session, req)
+            const inv = DEL.createInvoiceFromDelivery(tenant, rec)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/sales/deliveries/' + rec.id + '?flash=ok|' + encodeURIComponent('اتعملت الفاتورة ' + inv.number), session, req)
+          }
+          if (sub2 && !r1 && req.method === 'GET') {
+            const html = DEL.formPage(ctx, sub2, { flash: flr.msg, err: flr.err })
+            if (!html) return send(res, 404, 'not found', {}, req, session)
+            return send(res, 200, html, {}, req, session)
+          }
+        }
         if (sub === 'new' && !sub2 && req.method === 'GET') return send(res, 200, SAL.formPage(ctx, null), {}, req, session)
         if ((sub === 'new' && sub2 === 'save') || (sub && sub2 === 'save')) {
           if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/sales', session, req)
