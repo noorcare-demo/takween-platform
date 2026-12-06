@@ -640,6 +640,14 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
       }
       // entities
+      // manager dashboard
+      if (parts[2] === 'manager' && req.method === 'GET') {
+        const MD = require('./lib/manager-dashboard')
+        return send(res, 200, MD.managerDashboard(ctx, {
+          from: url.searchParams.get('from') || '',
+          to: url.searchParams.get('to') || '',
+        }), {}, req, session)
+      }
       // Odoo-shaped accounting lists (payments, vouchers, journal entries)
       if (parts[2] === 'accounting' && parts[3] === 'list' && req.method === 'GET') {
         const ACL = require('./lib/accounting-lists')
