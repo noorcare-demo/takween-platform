@@ -412,3 +412,6 @@ tr.row-link{cursor:pointer}
 .listbar-sep{color:var(--faint);font-size:12px}
 .table td.wrap{white-space:normal;min-width:150px}
 .table td,.table th{padding:11px 14px}
+.table td{white-space:nowrap}
+.table td.wrap{white-space:normal}
+.row-actions{flex-wrap:nowrap}
