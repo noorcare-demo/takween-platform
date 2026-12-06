@@ -357,3 +357,18 @@ h1,h2,h3{margin:0;font-weight:700;letter-spacing:-.01em}
 .oform .field label{font-size:12px;color:#475569;font-weight:600}
 .oform .field input,.oform .field select,.oform .field textarea{width:100%;box-sizing:border-box}
 @media (max-width:900px){.oform{grid-template-columns:1fr}}
+
+/* ── usability: breadcrumb, global search, clickable rows, document pager */
+.crumbs{display:flex;align-items:center;gap:6px;font-size:12px;color:#64748b;margin-bottom:2px;flex-wrap:wrap}
+.crumbs a{color:#4f46e5;text-decoration:none}
+.crumbs a:hover{text-decoration:underline}
+.crumbs span{color:#0f172a;font-weight:600}
+.crumbs i{font-style:normal;color:#cbd5e1}
+.topsearch input{border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 12px;font-size:13px;min-width:230px;font-family:inherit}
+.topsearch input:focus{outline:none;border-color:#a5b4fc;background:#fff}
+tr.row-link{cursor:pointer}
+tr.row-link:hover td{background:#f8fafc}
+.docnav{display:flex;align-items:center;gap:6px}
+.docnav-count{font-size:12px;color:#64748b;padding:0 4px}
+.ghost-btn.is-off{opacity:.4;cursor:default;pointer-events:none}
+@media (max-width:900px){.topsearch input{min-width:150px}}

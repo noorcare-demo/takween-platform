@@ -640,6 +640,10 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
       }
       // entities
+      // global search
+      if (parts[2] === 'search' && req.method === 'GET') {
+        return send(res, 200, T.searchPage(ctx, url.searchParams.get('q') || ''), {}, req, session)
+      }
       // audit trail
       if (parts[2] === 'audit' && !parts[3] && req.method === 'GET') {
         return send(res, 200, MG.auditPage(ctx, { model: url.searchParams.get('model') || '', action: url.searchParams.get('action') || '', by: url.searchParams.get('by') || '', from: url.searchParams.get('from') || '', to: url.searchParams.get('to') || '' }), {}, req, session)
