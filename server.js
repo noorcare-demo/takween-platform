@@ -1421,6 +1421,19 @@ const server = http.createServer(async (req, res) => {
             return redirect(res, '/t/' + slug + '/accounting/charts?flash=ok|' + encodeURIComponent('اتحذفت من الأرشيف'), session, req)
           }
         }
+        // ── accounting reports: hub + trial balance / journal book / ledger
+        if (parts[3] === 'reports') {
+          const AR = require('./lib/accounting-reports')
+          const q = {
+            from: url.searchParams.get('from') || '',
+            to: url.searchParams.get('to') || '',
+            account: url.searchParams.get('account') || '',
+          }
+          if (!parts[4]) return send(res, 200, AR.hubPage(ctx, q), {}, req, session)
+          if (parts[4] === 'tb') return send(res, 200, AR.tbPage(ctx, q), {}, req, session)
+          if (parts[4] === 'journal') return send(res, 200, AR.journalBookPage(ctx, q), {}, req, session)
+          if (parts[4] === 'ledger') return send(res, 200, AR.ledgerPage(ctx, q), {}, req, session)
+        }
         if (parts[3] === 'accounts') return send(res, 200, T.accountsPage(ctx, url.searchParams.get('q') || ''), {}, req, session)
         if (parts[3] === 'journal') return send(res, 200, T.journalPage(ctx), {}, req, session)
         if (parts[3] === 'reports') return send(res, 200, T.reportsPage(ctx), {}, req, session)
