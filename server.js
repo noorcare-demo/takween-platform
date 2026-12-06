@@ -709,6 +709,41 @@ const server = http.createServer(async (req, res) => {
             view: url.searchParams.get('view') || '',
           }), {}, req, session)
         }
+        // ── goods receipts: their own documents
+        if (sub === 'receipts') {
+          const REC = require('./lib/receipts')
+          const r1 = parts[5] || ''
+          const flr = flashOf(url) || {}
+          if (!sub2 && req.method === 'GET') {
+            return send(res, 200, REC.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '' }), {}, req, session)
+          }
+          if (sub2 === 'new' && !r1 && req.method === 'GET') {
+            return send(res, 200, REC.formPage(ctx, null, { poId: url.searchParams.get('po') || '' }), {}, req, session)
+          }
+          if ((sub2 === 'new' && r1 === 'save') || (sub2 && r1 === 'save')) {
+            if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/purchases/receipts', session, req)
+            const body = await readBodyAny(req)
+            const target = sub2 === 'new' ? '' : sub2
+            const rec = REC.saveReceipt(tenant, target, body)
+            if (!rec) return redirect(res, '/t/' + slug + '/purchases/receipts?err=' + encodeURIComponent('اختار أمر شراء الأول'), session, req)
+            let msg = 'تم حفظ الاستلام كمسودة'
+            const action = body.action || 'save'
+            if (action === 'post') {
+              REC.postReceipt(tenant, rec)
+              msg = 'تم الاستلام وترحيله — المخزون اتحدّث بالكمية المستلمة'
+            } else if (action === 'cancel') {
+              REC.cancelReceipt(tenant, rec)
+              msg = 'تم إلغاء الاستلام'
+            }
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/purchases/receipts/' + rec.id + '?flash=ok|' + encodeURIComponent(msg), session, req)
+          }
+          if (sub2 && !r1 && req.method === 'GET') {
+            const html = REC.formPage(ctx, sub2, { flash: flr.msg, err: flr.err })
+            if (!html) return send(res, 404, 'not found', {}, req, session)
+            return send(res, 200, html, {}, req, session)
+          }
+        }
         if (sub === 'new' && !sub2 && req.method === 'GET') return send(res, 200, PUR.formPage(ctx, null), {}, req, session)
         if ((sub === 'new' && sub2 === 'save') || (sub && sub2 === 'save')) {
           if (req.method !== 'POST') return redirect(res, '/t/' + slug + '/purchases', session, req)
@@ -724,12 +759,8 @@ const server = http.createServer(async (req, res) => {
             doc.state = 'purchase'
             msg = 'تم تأكيد الأمر وتحويله لأمر شراء'
           } else if (action === 'receive') {
-            if (doc.state !== 'purchase') {
-              msg = 'لازم تأكيد الأمر الأول قبل الاستلام'
-            } else {
-              PUR.receiveGoods(tenant, doc)
-              msg = 'تم استلام البضاعة وتحديث المخزون'
-            }
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/purchases/receipts/new?po=' + doc.id, session, req)
           } else if (action === 'bill') {
             if (doc.bill_id) {
               msg = 'الأمر ده ليه فاتورة بالفعل'
