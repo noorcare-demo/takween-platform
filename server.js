@@ -640,6 +640,10 @@ const server = http.createServer(async (req, res) => {
         return redirect(res, '/t/' + slug + '/e/' + parts[3] + '/' + parts[4], session, req)
       }
       // entities
+      // audit trail
+      if (parts[2] === 'audit' && !parts[3] && req.method === 'GET') {
+        return send(res, 200, MG.auditPage(ctx, { model: url.searchParams.get('model') || '', action: url.searchParams.get('action') || '', by: url.searchParams.get('by') || '', from: url.searchParams.get('from') || '', to: url.searchParams.get('to') || '' }), {}, req, session)
+      }
       // manager approvals inbox
       if (parts[2] === 'approvals') {
         if (!parts[3] && req.method === 'GET') return send(res, 200, MG.approvalsPage(ctx, flashOf(url)), {}, req, session)
@@ -826,6 +830,19 @@ const server = http.createServer(async (req, res) => {
           } catch (e) {
             console.error('[chatter]', e && e.message)
           }
+          try {
+            MG.audit(tenant, {
+              by: (ctx.user && ctx.user.name) || '',
+              role: (ctx.user && ctx.user.role) || '',
+              action: isNew ? 'create' : 'update',
+              model: entKey,
+              resId: rec.id,
+              ref: rec.number || rec.name || '',
+              note: rec.approval_state === 'pending' ? (lang === 'en' ? 'sent to approvals' : 'يحتاج اعتماد') : '',
+            })
+          } catch (e) {
+            console.error('[audit]', e && e.message)
+          }
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
         }
@@ -842,6 +859,7 @@ const server = http.createServer(async (req, res) => {
             try {
               require('./lib/chatter').log(tenant, entKey, rec.id, lang === 'en' ? 'Posted by ' + rec.approved_by : 'رُحّل المستند بواسطة ' + rec.approved_by, rec.approved_by)
             } catch (e) {}
+            MG.audit(tenant, { by: rec.approved_by, role: (ctx.user && ctx.user.role) || '', action: 'approve', model: entKey, resId: rec.id, ref: rec.number || '' })
             recomputeDocs(tenant)
             rebuildJournal(tenant)
             provision.save(tenant)
