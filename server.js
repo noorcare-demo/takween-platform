@@ -1226,11 +1226,17 @@ const server = http.createServer(async (req, res) => {
         const type = url.searchParams.get('type') || 'sales_detail'
         const from = url.searchParams.get('from') || ''
         const to = url.searchParams.get('to') || ''
+        const flt = {
+          partner: url.searchParams.get('partner') || '',
+          product: url.searchParams.get('product') || '',
+          account: url.searchParams.get('account') || '',
+          warehouse: url.searchParams.get('warehouse') || '',
+        }
         if (parts.length === 3) return send(res, 200, PR.reportsHome(ctx, flashOf(url)), {}, req, session)
-        if (parts[3] === 'view') return send(res, 200, PR.reportPage(ctx, type, from, to), {}, req, session)
-        if (parts[3] === 'print') return send(res, 200, PR.reportPrint(ctx, type, from, to), {}, req, session)
+        if (parts[3] === 'view') return send(res, 200, PR.reportPage(ctx, type, from, to, flt), {}, req, session)
+        if (parts[3] === 'print') return send(res, 200, PR.reportPrint(ctx, type, from, to, flt), {}, req, session)
         if (parts[3] === 'export.xlsx') {
-          const { rows, title } = PR.reportRowsForExcel(ctx, type, from, to)
+          const { rows, title } = PR.reportRowsForExcel(ctx, type, from, to, flt)
           const buf = XLSX.build(rows, { sheet: title })
           return send(res, 200, buf, {
             'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -1439,6 +1445,15 @@ const server = http.createServer(async (req, res) => {
             account: url.searchParams.get('account') || '',
           }
           if (!parts[4]) return send(res, 200, AR.hubPage(ctx, q), {}, req, session)
+          if (parts[4] && parts[5] === 'export.xlsx') {
+            const { rows, title } = AR.exportRowsFor(ctx, parts[4], q)
+            const buf = XLSX.build(rows, { sheet: title })
+            return send(res, 200, buf, {
+              'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              'Content-Disposition': 'attachment; filename="' + parts[4] + '.xlsx"; filename*=UTF-8\'\'' + encodeURIComponent(title + '.xlsx'),
+            }, req, session)
+          }
+          if (parts[4] && parts[5] === 'print') return send(res, 200, AR.printHtml(ctx, parts[4], q), {}, req, session)
           if (parts[4] === 'tb') return send(res, 200, AR.tbPage(ctx, q), {}, req, session)
           if (parts[4] === 'journal') return send(res, 200, AR.journalBookPage(ctx, q), {}, req, session)
           if (parts[4] === 'ledger') return send(res, 200, AR.ledgerPage(ctx, q), {}, req, session)
