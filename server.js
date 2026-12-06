@@ -655,6 +655,16 @@ const server = http.createServer(async (req, res) => {
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/sales/settings?flash=ok|' + encodeURIComponent('تم حفظ إعدادات المبيعات'), session, req)
         }
+        // ── quotation follow-ups
+        if (sub === 'followups') {
+          const FU = require('./lib/followups')
+          if (!sub2 && req.method === 'GET') return send(res, 200, FU.listPage(ctx, (flashOf(url) || {}).msg), {}, req, session)
+          if (sub2 && parts[5] === 'done' && req.method === 'POST') {
+            FU.closeFollowup(tenant, sub2)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/sales/followups?flash=ok|' + encodeURIComponent('تم إغلاق المتابعة'), session, req)
+          }
+        }
         // ── delivery orders: their own document in sales
         if (sub === 'deliveries') {
           const DEL = require('./lib/deliveries')
@@ -724,6 +734,14 @@ const server = http.createServer(async (req, res) => {
               const inv = SAL.createInvoice(tenant, doc)
               msg = 'تم إنشاء الفاتورة ' + inv.number
             }
+          }
+          if (action === 'followup') {
+            const FU = require('./lib/followups')
+            const f = FU.saveFollowup(tenant, doc.id, body)
+            if (f) msg = 'اتجدولت متابعة يوم ' + f.date
+          }
+          if (['sale', 'cancel'].includes(doc.state)) {
+            require('./lib/followups').closeForQuotation(tenant, doc.id)
           }
           Object.assign(doc, SAL.calcTotals(tenant, doc))
           provision.save(tenant)
