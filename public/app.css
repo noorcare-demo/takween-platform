@@ -457,8 +457,8 @@ tr.row-link{cursor:pointer}
 .chg-key i{width:9px;height:9px;border-radius:3px;display:inline-block}
 .chg-cols{display:flex;align-items:flex-end;gap:6px;border-bottom:1px solid var(--line);padding-bottom:4px}
 .chg-col{flex:1 1 0;display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0}
-.chg-stack{display:flex;flex-direction:column;justify-content:flex-end;gap:2px;width:100%;max-width:46px}
-.chg-col-hit{display:block;text-decoration:none}
+.chg-stack{display:flex;flex-direction:row;align-items:flex-end;justify-content:center;gap:3px;width:100%;max-width:64px}
+.chg-col-hit{display:flex;flex:1 1 0;align-items:flex-end;text-decoration:none;min-width:0}
 .chg-seg{display:block;width:100%;border-radius:4px 4px 0 0;transition:filter .15s}
 .chg-col-hit:hover .chg-seg{filter:brightness(1.15)}
 .chg-lbl{font-size:10.5px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
