@@ -767,6 +767,67 @@ const server = http.createServer(async (req, res) => {
           return send(res, 200, html, {}, req, session)
         }
       }
+      // ── price lists and customer segments
+      if (parts[2] === 'pricelists' || parts[2] === 'segments') {
+        const PL = require('./lib/pricelists')
+        const sub = parts[3] || ''
+        const sub2 = parts[4] || ''
+        const fl = flashOf(url) || {}
+        if (parts[2] === 'pricelists') {
+          if (!sub && req.method === 'GET') return send(res, 200, PL.listPage(ctx, { q: url.searchParams.get('q') || '', flash: fl.msg, err: fl.err }), {}, req, session)
+          if (sub === 'new' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const list = PL.createList(tenant, body)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/pricelists/' + list.id + '?flash=ok|' + encodeURIComponent('تم إنشاء القايمة'), session, req)
+          }
+          if (sub2 === 'save' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            PL.saveList(tenant, sub, body)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/pricelists/' + sub + '?flash=ok|' + encodeURIComponent('تم حفظ القايمة'), session, req)
+          }
+          if (sub2 === 'rule' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const out = PL.saveRule(tenant, sub, body)
+            if (out && out.error) return redirect(res, '/t/' + slug + '/pricelists/' + sub + '?err=' + encodeURIComponent(out.error), session, req)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/pricelists/' + sub + '?flash=ok|' + encodeURIComponent('تم حفظ القاعدة'), session, req)
+          }
+          if (sub && !sub2 && req.method === 'GET') {
+            const html = PL.formPage(ctx, sub, { flash: fl.msg, err: fl.err })
+            if (!html) return send(res, 404, 'not found', {}, req, session)
+            return send(res, 200, html, {}, req, session)
+          }
+        } else {
+          if (sub === 'new' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            const seg = PL.createSegment(tenant, body)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/segments/' + seg.id, session, req)
+          }
+          if (sub2 === 'save' && req.method === 'POST') {
+            const body = await readBodyAny(req)
+            PL.saveSegment(tenant, sub, body)
+            provision.save(tenant)
+            return redirect(res, '/t/' + slug + '/segments/' + sub + '?flash=ok|' + encodeURIComponent('تم حفظ الشريحة'), session, req)
+          }
+          if (sub2 === 'members' && req.method === 'POST') {
+            const body = await readBody(req)
+            const out = PL.saveMembers(tenant, sub, body)
+            provision.save(tenant)
+            const msg = out.moved && out.moved.length
+              ? 'تم الحفظ — اتنقل ' + out.moved.length + ' عميل من شرائح تانية'
+              : 'تم حفظ أعضاء الشريحة'
+            return redirect(res, '/t/' + slug + '/segments/' + sub + '?flash=ok|' + encodeURIComponent(msg), session, req)
+          }
+          if (sub && !sub2 && req.method === 'GET') {
+            const html = PL.segmentPage(ctx, sub, { q: url.searchParams.get('q') || '', flash: fl.msg, err: fl.err })
+            if (!html) return send(res, 404, 'not found', {}, req, session)
+            return send(res, 200, html, {}, req, session)
+          }
+        }
+      }
       // chatter note on a record
       if (parts[2] === 'chatter' && parts[3] && parts[4] && req.method === 'POST') {
         if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
