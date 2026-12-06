@@ -1130,6 +1130,22 @@ const server = http.createServer(async (req, res) => {
               if (keep) lines.push(line)
             }
             rec.lines = lines
+            // service rows: description, qty, unit price, optional tax and (on a
+            // bill) the expense account each one posts to
+            if (entKey === 'purchase_bills' || entKey === 'sales_invoices') {
+              const arr = (k) => [].concat(body[k] === undefined ? [] : body[k])
+              const sd = arr('svc_desc'), sq = arr('svc_qty'), sp = arr('svc_price'), stx = arr('svc_tax'), sac = arr('svc_account')
+              const sn = Math.max(sd.length, sq.length, sp.length)
+              const services = []
+              for (let i = 0; i < sn; i++) {
+                const desc = String(sd[i] || '').trim()
+                const qty = Number(sq[i] || 0)
+                const price = Number(sp[i] || 0)
+                if (!desc && !price) continue
+                services.push({ desc, qty: qty || 1, price, tax_pct: Number(stx[i] || 0), account: sac[i] || '' })
+              }
+              rec.services = services
+            }
             if (!rec.currency) rec.currency = tenant.currency
             if (isNew) {
               tenant.counters[entKey] = (tenant.counters[entKey] || 1000) + 1
@@ -1238,6 +1254,19 @@ const server = http.createServer(async (req, res) => {
             })
           } catch (e) {
             console.error('[audit]', e && e.message)
+          }
+          // a new bill or invoice can settle the party's old outstanding in the
+          // same breath: one voucher carries every document the user included
+          if (isNew && ['purchase_bills', 'sales_invoices'].includes(entKey) && body.settle_choice === 'include') {
+            const SET = require('./lib/settlement')
+            const ids = [].concat(body.settle_ids || []).filter(Boolean)
+            const v = SET.settleOld(tenant, {
+              kind: entKey === 'purchase_bills' ? 'bill' : 'invoice',
+              partner_id: rec.partner_id,
+              ids,
+              ref: rec.number,
+            })
+            if (v) recomputeDocs(tenant)
           }
           provision.save(tenant)
           return redirect(res, '/t/' + slug + '/e/' + entKey + '?flash=ok|' + encodeURIComponent(tt(lang, 'saveDone')), session, req)
