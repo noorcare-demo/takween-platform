@@ -403,3 +403,12 @@ tr.row-link{cursor:pointer}
 .oform .field label{font-size:11.8px;color:var(--ink-3);font-weight:600}
 .oform .field input,.oform .field select,.oform .field textarea{width:100%;box-sizing:border-box}
 @media (max-width:900px){.oform{grid-template-columns:1fr}}
+
+/* ── list toolbar ─────────────────────────────────────── */
+.listbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.listbar .search-input{flex:1 1 240px;min-width:200px;max-width:420px}
+.listbar input[type=date]{max-width:150px;font-size:12.6px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:9px;font-family:inherit;color:var(--ink)}
+.listbar select{max-width:170px;font-size:12.6px;padding:7px 10px;border:1px solid var(--line-strong);border-radius:9px;font-family:inherit;color:var(--ink);background:#fff}
+.listbar-sep{color:var(--faint);font-size:12px}
+.table td.wrap{white-space:normal;min-width:150px}
+.table td,.table th{padding:11px 14px}
