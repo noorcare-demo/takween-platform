@@ -1291,6 +1291,12 @@ const server = http.createServer(async (req, res) => {
           if (!allowed) return send(res, 403, '<h1>403</h1>', {}, req, session)
           const rec = (tenant.collections[entKey] || []).find((r) => r.id === parts[4])
           if (rec) {
+            const _e2 = (tenant.industryRef && tenant.industryRef.entities && tenant.industryRef.entities[entKey]) || {}
+            const _nl = (rec.lines || []).length + (rec.services || []).length
+            if (_e2.doc && _e2.lines && _nl === 0) {
+              const m2 = lang === 'en' ? 'Add at least one line before posting.' : 'أضف بند واحد على الأقل قبل الترحيل.'
+              return redirect(res, '/t/' + slug + '/e/' + entKey + '/' + rec.id + '?err=' + encodeURIComponent(m2), session, req)
+            }
             rec.status = 'posted'
             rec.approved_by = (ctx.user && ctx.user.name) || ''
             rec.approved_at = new Date().toISOString()
