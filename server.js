@@ -671,7 +671,7 @@ const server = http.createServer(async (req, res) => {
           const r1 = parts[5] || ''
           const flr = flashOf(url) || {}
           if (!sub2 && req.method === 'GET') {
-            return send(res, 200, DEL.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '' }), {}, req, session)
+            return send(res, 200, DEL.listPage(ctx, { q: url.searchParams.get('q') || '', state: url.searchParams.get('state') || '', so: url.searchParams.get('so') || '' }), {}, req, session)
           }
           if (sub2 === 'new' && !r1 && req.method === 'GET') {
             return send(res, 200, DEL.formPage(ctx, null, { soId: url.searchParams.get('so') || '' }), {}, req, session)
