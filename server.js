@@ -1104,6 +1104,12 @@ const server = http.createServer(async (req, res) => {
             coll.unshift(rec)
           }
           for (const f of ent.fields) {
+            // hidden fields (the link back to the source document) are never posted
+            // by the form, so an existing value must survive a plain save
+            if (f.hidden) {
+              if (isNew && body[f.key] !== undefined) rec[f.key] = body[f.key]
+              continue
+            }
             let v = body[f.key]
             if (v === undefined) v = ''
             if (f.type === 'number' || f.type === 'money') v = Number(v || 0)
