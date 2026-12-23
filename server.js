@@ -1762,6 +1762,35 @@ const server = http.createServer(async (req, res) => {
         if (!html) return send(res, 404, 'not found', {}, req, session)
         return send(res, 200, html, {}, req, session)
       }
+      if (parts[2] === 'product' && parts[3] && parts[4] === 'variants') {
+        const VAR = require('./lib/variants')
+        if (req.method === 'GET') {
+          const html = VAR.variantsPage(ctx, parts[3], (flashOf(url) || {}).msg)
+          if (!html) return send(res, 404, 'not found', {}, req, session)
+          return send(res, 200, html, {}, req, session)
+        }
+        if (req.method === 'POST') {
+          const body = await readBodyAny(req)
+          const sub = parts[5] || ''
+          const back = '/t/' + slug + '/product/' + parts[3] + '/variants'
+          if (sub === 'generate') {
+            const r = VAR.generate(tenant, parts[3], body.attribute_id, VAR.splitValues(body.values))
+            provision.save(tenant)
+            return redirect(res, back + '?flash=ok|' + encodeURIComponent('اتولد ' + r.created + ' متغير · ' + r.skipped + ' موجود بالفعل'), session, req)
+          }
+          if (sub === 'save') {
+            VAR.saveVariant(tenant, body.variant_id, body)
+            provision.save(tenant)
+            return redirect(res, back + '?flash=ok|' + encodeURIComponent('تم حفظ المتغير'), session, req)
+          }
+          if (sub === 'delete') {
+            VAR.deleteVariant(tenant, body.variant_id)
+            provision.save(tenant)
+            return redirect(res, back + '?flash=ok|' + encodeURIComponent('تم حذف المتغير'), session, req)
+          }
+          return redirect(res, back, session, req)
+        }
+      }
       if (parts[2] === 'product' && parts[3] && req.method === 'GET') {
         const html = PT.productPage(ctx, parts[3])
         if (!html) return send(res, 404, 'not found', {}, req, session)
