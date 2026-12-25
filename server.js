@@ -1741,6 +1741,18 @@ const server = http.createServer(async (req, res) => {
       if (parts[2] === 'alerts' && req.method === 'GET') {
         return send(res, 200, PT.alertsPage(ctx, flashOf(url)), {}, req, session)
       }
+      // physical inventory count: the count screen and the moves it posts
+      if (parts[2] === 'inventory' && parts[3] === 'adjust') {
+        if (req.method === 'GET') {
+          return send(res, 200, PT.adjustPage(ctx, flashOf(url)), {}, req, session)
+        }
+        if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
+        const body = await readBody(req)
+        const posted = PT.postAdjustment(tenant, body)
+        provision.save(tenant)
+        const mAr2 = (ar, en) => (lang === 'en' ? en : ar)
+        return redirect(res, '/t/' + slug + '/inventory/adjust?flash=' + (posted ? 'ok|' : 'err|') + encodeURIComponent(posted ? mAr2('تم ترحيل الجرد: ' + posted + ' حركة مخزون', 'Count posted: ' + posted + ' stock moves') : mAr2('مفيش فروق في الأصناف اللي عدّدتها', 'No differences in the items you counted')), session, req)
+      }
       // product card with movement history
       if (parts[2] === 'wo' && parts[3] && parts[4] === 'status' && req.method === 'POST') {
         if ((ctx.user && ctx.user.role) === 'viewer') return send(res, 403, '<h1>403</h1>', {}, req, session)
